@@ -5,4 +5,4 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned如果只记最常用的几个，优先记住 F5、F6、F7、F8、Ctrl + 点击、Ctrl + Shift + G、条件断点和 Call Stack。 这几个基本就覆盖了我们这两天的大部分调查工作。
+$f = $f.Replace('/', '\')
