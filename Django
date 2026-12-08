@@ -4,5 +4,8 @@ http://192.168.50.234:8000/lcmonitor/index/
 http://127.0.0.1:8000/lcmonitor/index/
 
 
+httpd -V
 
-$f = $f.Replace('/', '\')
+grep -RniE '^[[:space:]]*(MaxRequestsPerChild|MaxConnectionsPerChild|StartServers|MinSpareServers|MaxSpareServers|MinSpareThreads|MaxSpareThreads|PythonAutoReload|PythonImport)' /etc/httpd/conf /etc/httpd/conf.d
+
+ps -C httpd -o pid,ppid,lstart,etime,args
