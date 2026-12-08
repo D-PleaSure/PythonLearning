@@ -5,15 +5,10 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
-# 查看服务器本身何时启动
-uptime -s
+sudo journalctl -u httpd \
+  --since "2026-11-25 00:00:00" \
+  --until "2026-12-09 00:00:00" \
+  --no-pager |
+grep -E 'Stopping|Stopped|Starting|Started'
 
-# 查看 Apache 当时的启动、停止记录
-journalctl -u httpd \
-  --since "2026-12-08 02:15:00" \
-  --until "2026-12-08 02:40:00" \
-  --no-pager
-
-# 查看配置所属的条件段
-sed -n '65,110p' /etc/httpd/conf/httpd.conf
 
