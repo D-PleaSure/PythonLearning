@@ -6,6 +6,10 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
+find /opt/SVFJP -iname '*PDF*.properties*' 2>/dev/null
+find /opt/SVFJP -iname '*.ttf' -o -iname '*.ttc' -o -iname '*.otf'
+grep -inE 'font|ank|embed' 文件的完整路径
 
-Get-Item C:\Windows\Fonts\msmincho.ttc | Select-Object Name,Length,LastWriteTime
-Get-FileHash C:\Windows\Fonts\msmincho.ttc
+
+
+
