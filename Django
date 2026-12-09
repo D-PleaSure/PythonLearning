@@ -6,9 +6,7 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
-find /usr/lib/jvm -iname 'SUJP*.TTF' 2>/dev/null
-fc-scan --format '%{family}\n' /实际路径/SUJPMLF.TTF
-
+fc-scan --format '%{family}\n%{style}\n%{fontversion}\n' /usr/lib/jvm/java-11-openjdk-11.0.14.1.1-6.el8.x86_64/lib/fonts/SUJPMLF.TTF
 
 
 
