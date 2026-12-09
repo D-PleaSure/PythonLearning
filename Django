@@ -7,9 +7,29 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
-Set t = ResetSheet(DAT)
-Set cfg = ResetSheet("出力設定")
-Set o = ResetSheet(OPT)
+' 指定されたシートを取得する。
+' 存在しない場合は、新規作成する。
+Private Function GetSheet(ByVal s As String) As Worksheet
+
+    Dim ws As Worksheet
+
+    ' 既存シートを検索する。
+    For Each ws In ThisWorkbook.Worksheets
+        If StrComp(ws.Name, s, vbTextCompare) = 0 Then
+            Set GetSheet = ws
+            Exit Function
+        End If
+    Next ws
+
+    ' 対象シートが存在しない場合は新規作成する。
+    Set ws = ThisWorkbook.Worksheets.Add( _
+        After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.Count))
+
+    ws.Name = s
+
+    Set GetSheet = ws
+
+End Function
 
 
 
