@@ -7,8 +7,9 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
-t_2,t_1,sequence_number,aphd_asp_struct_id
-RSY149,TEST1,12345678,0001
+Set t = ResetSheet(DAT)
+Set cfg = ResetSheet("出力設定")
+Set o = ResetSheet(OPT)
 
 
 
