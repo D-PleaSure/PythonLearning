@@ -5,19 +5,15 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
-# 周一任务可能配置在root用户或系统任务中
-sudo crontab -l
-sudo cat /etc/crontab
-sudo grep -RniE 'httpd|apache|restart|logrotate|anacron' \
-  /etc/cron.d /etc/cron.daily /etc/cron.weekly /etc/cron.hourly
+# 查看服务定义及启动命令
+sudo systemctl cat lcmonitor.service
 
-# 每日调度及Apache日志轮转
-sudo cat /etc/anacrontab
-sudo cat /etc/logrotate.d/httpd
-sudo cat /etc/cron.daily/logrotate
+# 查看运行账号、日志输出方式
+sudo systemctl show lcmonitor.service \
+  -p User -p Group -p ExecStart -p WorkingDirectory \
+  -p StandardOutput -p StandardError
 
-# 确认是否另有systemd定时任务
-sudo systemctl list-timers --all --no-pager
-
-sudo crontab -u 账号名 -l
-
+# 查看现有轮转规则，避免重复匹配同一日志
+sudo ls -l /etc/logrotate.d
+sudo cat /etc/logrotate.conf
+sudo grep -RniE 'lcmonitor|gunicorn|uvicorn|uwsgi' /etc/logrotate.d
