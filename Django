@@ -5,9 +5,406 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
-sudo cat /etc/logrotate.d/nginx
-
-sudo grep -RniE '^[[:space:]]*(access_log|error_log|proxy_pass|upstream|server[[:space:]]+127\.0\.0\.1:8000)' \
-  /etc/nginx
+sudo cp -p /etc/logrotate.d/nginx /root/nginx.logrotate.bak-$(date +%Y%m%d%H%M%S)
+sudo vi /etc/logrotate.d/nginx
 
 
+    postrotate
+        if [ -f /run/nginx.pid ]; then
+            kill -USR1 `cat /run/nginx.pid`
+        fi
+        /usr/bin/systemctl restart lcmonitor.service
+    endscript
+
+        /usr/bin/systemctl restart lcmonitor.service
+
+sudo logrotate -d /etc/logrotate.conf
+
+
+sudo journalctl -u lcmonitor.service --since today --no-pager
+
+
+
+
+sudo systemctl restart lcmonitor.service
+sudo systemctl status lcmonitor.service --no-pager -l
+sudo journalctl -u lcmonitor.service --since "5 minutes ago" --no-pager
+
+sudo logrotate -d /etc/logrotate.conf
+
+sudo logrotate -v -f /etc/logrotate.d/nginx
+
+sudo systemctl status lcmonitor.service --no-pager -l
+sudo journalctl -u lcmonitor.service --since "5 minutes ago" --no-pager
+如果轮转输出显示执行了 postrotate，服务日志出现对应时间的停止、启动记录，并且画面及检索正常，就确认了**“日志轮转 → 服务重启 → 画面恢复”**。每天的自动调度是否正常，仍需下次定时执行后确认。
+
+
+
+---------------
+
+
+# 新环境定期重启配置调查及对应记录
+
+## 1. 目的
+
+现行系统通过每日日志轮转及每周一的定时任务重启应用，重启后重新加载表单定义，取得最新日期。
+
+为了使新环境采用相同的运行方式，调查现行与新环境的任务调度、日志轮转及应用启动配置，并确定需要补充的处理。
+
+本次不修改 Python 的日期取得代码。
+
+## 2. 现行环境调查
+
+### 2.1 确认 Apache 重启记录
+
+执行命令：
+
+    sudo journalctl -u httpd \
+      --since "2026-11-25 00:00:00" \
+      --until "2026-12-09 00:00:00" \
+      --no-pager |
+    grep -E 'Stopping|Stopped|Starting|Started'
+
+确认结果：
+
+- 调查期间每天凌晨均存在 Apache 停止及启动记录。
+- 每日执行时间不固定，约在 02:07～02:44。
+- 11 月 30 日、12 月 7 日为周一，除凌晨重启外，07:00 还有一次重启。
+
+因此，现行环境存在“每日凌晨重启”和“每周一 07:00 重启”两种处理。
+
+### 2.2 确认每日重启的直接触发点
+
+执行命令：
+
+    sudo grep -RniE \
+      'httpd|apache|restart|stop|start|reload|postrotate|prerotate|lastaction' \
+      /etc/logrotate.conf /etc/logrotate.d
+
+    sudo cat /etc/logrotate.d/httpd
+
+确认配置：
+
+    /var/log/httpd/*log {
+        daily
+        missingok
+        notifempty
+        sharedscripts
+        delaycompress
+        postrotate
+            which python > /home/apl/python.txt
+            /bin/systemctl restart httpd.service > /dev/null 2>/dev/null || true
+        endscript
+    }
+
+确认结果：
+
+- Apache 日志按 `daily` 进行轮转。
+- 日志轮转后，通过 `postrotate` 执行 `httpd.service` 重启。
+- `sharedscripts` 使同一组日志轮转时只执行一次该处理。
+- 存在 `missingok`、`notifempty`，因此重启以实际发生日志轮转为条件，并非无条件每日执行。
+
+### 2.3 确认日志轮转的调度流程
+
+执行命令：
+
+    sudo cat /etc/cron.d/0hourly
+    sudo cat /etc/cron.hourly/0anacron
+    sudo cat /etc/anacrontab
+    sudo cat /etc/cron.daily/logrotate
+    sudo cat /etc/logrotate.conf
+
+确认结果：
+
+| 配置文件 | 确认内容 |
+|---|---|
+| `/etc/cron.d/0hourly` | 每小时 01 分执行 `/etc/cron.hourly` |
+| `/etc/cron.hourly/0anacron` | 检查当日执行情况后调用 `/usr/sbin/anacron -s` |
+| `/etc/anacrontab` | `START_HOURS_RANGE=2-5`、`RANDOM_DELAY=45` |
+| `/etc/anacrontab` | `1 5 cron.daily nice run-parts /etc/cron.daily` |
+| `/etc/cron.daily/logrotate` | 执行 `/usr/sbin/logrotate /etc/logrotate.conf` |
+| `/etc/logrotate.conf` | 通过 `include /etc/logrotate.d` 读取各服务规则 |
+
+现行环境的每日处理流程：
+
+    cron
+      → /etc/cron.hourly/0anacron
+      → anacron
+      → /etc/cron.daily/logrotate
+      → Apache 日志轮转
+      → postrotate
+      → httpd.service 重启
+
+随机延迟配置与每日重启分钟数不同的现象相符。
+
+## 3. 新环境调查
+
+### 3.1 确认每周一重启任务
+
+执行命令：
+
+    sudo crontab -l
+    sudo cat /etc/crontab
+
+root 的 crontab 已存在：
+
+    0 7 * * 1 /usr/bin/systemctl restart lcmonitor.service
+
+确认结果：
+
+- 新环境已经配置每周一 07:00 重启 LCMonitor。
+- `/etc/crontab` 中未发现其他实际任务。
+- 保留现有周一任务，不重复添加。
+
+### 3.2 确认每日任务及日志轮转配置
+
+执行命令：
+
+    sudo grep -RniE 'httpd|apache|restart|logrotate|anacron' \
+      /etc/cron.d /etc/cron.daily /etc/cron.weekly /etc/cron.hourly
+
+    sudo cat /etc/anacrontab
+    sudo cat /etc/cron.daily/logrotate
+    sudo systemctl list-timers --all --no-pager
+
+确认结果：
+
+- 存在 `/etc/cron.hourly/0anacron`。
+- 存在 `/etc/cron.daily/logrotate`，调用 `/etc/logrotate.conf`。
+- anacron 同样配置了 `START_HOURS_RANGE=2-5`、`RANDOM_DELAY=45` 及每日任务。
+- 查询的 systemd timer 列表中没有 logrotate 定时器。
+
+新环境已有每日日志轮转的调度基础，无需再新增一份每日 cron。
+
+### 3.3 确认应用启动方式
+
+执行命令：
+
+    sudo systemctl cat lcmonitor.service --no-pager
+
+    sudo systemctl show lcmonitor.service \
+      -p User -p Group -p ExecStart -p WorkingDirectory \
+      -p StandardOutput -p StandardError \
+      --no-pager
+
+确认结果：
+
+| 项目 | 内容 |
+|---|---|
+| 服务 | `lcmonitor.service` |
+| 应用服务器 | Gunicorn |
+| 运行用户／组 | `lcsuser`／`lcs` |
+| 工作目录 | `/home/lcsuser/djcode312/project` |
+| 监听地址 | `127.0.0.1:8000` |
+| worker 数 | `2` |
+| 应用入口 | `mysite.wsgi:application` |
+| 日志输出 | 标准输出进入 journal，标准错误继承标准输出 |
+
+启动参数包含：
+
+    --access-logfile -
+    --error-logfile -
+
+因此，新环境需要重启的是 `lcmonitor.service`。
+
+仅让 Nginx 重新打开日志，不会重新加载 Gunicorn 中的表单定义。
+
+### 3.4 确认是否已有应用重启的轮转规则
+
+执行命令：
+
+    sudo ls -l /etc/logrotate.d
+    sudo cat /etc/logrotate.conf
+
+    sudo grep -RniE 'lcmonitor|gunicorn|uvicorn|uwsgi' \
+      /etc/logrotate.d
+
+确认结果：
+
+- 存在 Nginx 的轮转配置。
+- 未检索到 LCMonitor、Gunicorn 等相关规则。
+- `/etc/logrotate.conf` 包含以下配置：
+
+    weekly
+    rotate 4
+    create
+    dateext
+    include /etc/logrotate.d
+
+其中 `weekly` 为全局默认值，各服务规则中的 `daily` 可以覆盖该值。
+
+### 3.5 确认 Nginx 与 LCMonitor 的关系
+
+执行命令：
+
+    sudo cat /etc/logrotate.d/nginx
+
+    sudo grep -RniE \
+      '^[[:space:]]*(access_log|error_log|proxy_pass|upstream|server[[:space:]]+127\.0\.0\.1:8000)' \
+      /etc/nginx
+
+确认 Nginx 配置包含：
+
+    access_log /var/log/nginx/lcmonitor_access.log;
+    error_log /var/log/nginx/lcmonitor_error.log;
+    proxy_pass http://127.0.0.1:8000;
+
+Nginx 日志轮转规则：
+
+    /var/log/nginx/*.log {
+        daily
+        missingok
+        rotate 52
+        compress
+        delaycompress
+        notifempty
+        create 640 nginx adm
+        sharedscripts
+        postrotate
+            if [ -f /run/nginx.pid ]; then
+                kill -USR1 `cat /run/nginx.pid`
+            fi
+        endscript
+    }
+
+确认结果：
+
+- LCMonitor 的访问及错误日志已包含在该轮转规则中。
+- Nginx 日志已经按日轮转。
+- 原来的 `postrotate` 只通知 Nginx 重新打开日志，未执行 LCMonitor 重启。
+
+新环境缺少的处理是：日志轮转后的 `lcmonitor.service` 重启。
+
+## 4. 配置修改内容
+
+以下为本次确定的修改内容。配置保存后的实际检查输出尚未取得，因此不将验证结果记为已完成。
+
+### 4.1 备份配置
+
+执行命令：
+
+    sudo cp -p /etc/logrotate.d/nginx \
+      /root/nginx.logrotate.bak-$(date +%Y%m%d%H%M%S)
+
+备份保存在 `/root`，避免被 `/etc/logrotate.d` 作为额外规则读取。
+
+### 4.2 追加应用重启命令
+
+编辑命令：
+
+    sudo vi /etc/logrotate.d/nginx
+
+修改前：
+
+    postrotate
+        if [ -f /run/nginx.pid ]; then
+            kill -USR1 `cat /run/nginx.pid`
+        fi
+    endscript
+
+修改后：
+
+    postrotate
+        if [ -f /run/nginx.pid ]; then
+            kill -USR1 `cat /run/nginx.pid`
+        fi
+        /usr/bin/systemctl restart lcmonitor.service
+    endscript
+
+修改范围：
+
+- 新增一行 `lcmonitor.service` 重启命令。
+- 保留 Nginx 原来的日志重新打开处理。
+- 保留现有日志轮转周期、保留份数、压缩及权限配置。
+- 保留每周一 07:00 的 cron。
+- 不修改 Python 代码、Gunicorn 启动参数或 anacron 配置。
+
+修改后的每日处理流程：
+
+    anacron
+      → logrotate
+      → Nginx 日志轮转
+      → Nginx 重新打开日志
+      → lcmonitor.service 重启
+      → 新应用进程加载表单时重新取得日期
+
+该规则覆盖全部 `/var/log/nginx/*.log`，其中任一日志实际轮转，即执行一次应用重启。
+
+## 5. 修改后验证
+
+以下为验证步骤，目前尚未取得执行结果。
+
+### 5.1 配置检查
+
+执行命令：
+
+    sudo logrotate -d /etc/logrotate.conf
+
+预期结果：
+
+- 无配置错误。
+- `-d` 仅检查，不实际轮转日志、不执行重启。
+
+### 5.2 手动重启确认
+
+执行命令：
+
+    sudo systemctl restart lcmonitor.service
+    sudo systemctl status lcmonitor.service --no-pager -l
+    sudo journalctl -u lcmonitor.service --since "5 minutes ago" --no-pager
+
+预期结果：
+
+- 服务状态为 `active (running)`。
+- 存在停止及启动记录，无启动失败。
+- 打开画面后默认月份正确，检索正常。
+
+此步骤仅验证服务重启，不代表已验证 logrotate 的触发处理。
+
+### 5.3 立即验证“日志轮转 → 重启”
+
+需要立即验证完整流程时，执行：
+
+    sudo logrotate -v -f /etc/logrotate.d/nginx
+
+随后检查：
+
+    sudo systemctl status lcmonitor.service --no-pager -l
+    sudo journalctl -u lcmonitor.service --since "5 minutes ago" --no-pager
+
+预期结果：
+
+- 轮转输出显示执行了 `postrotate`。
+- 服务日志存在对应时间的停止及启动记录。
+- 服务正常运行，画面及检索正常。
+
+注意事项：
+
+- 此命令会实际轮转 Nginx 日志，并在发生轮转时执行重启，可能短暂影响访问。
+- 单独读取该文件不会继承主配置的 `dateext` 等全局设置，本次轮转文件命名可能与日常执行不同。
+- 即使此次验证成功，仍需确认下一次每日自动调度的执行结果。
+
+### 5.4 每日自动执行确认
+
+次日执行：
+
+    sudo journalctl -u lcmonitor.service --since today --no-pager
+
+预期结果：
+
+- 存在凌晨日志轮转对应的应用重启记录。
+- 重启后服务及画面正常。
+
+## 6. 对应后的运行方式
+
+| 时机 | 现行环境 | 新环境 |
+|---|---|---|
+| 每日日志轮转后 | 重启 Apache 中运行的应用 | 重启 `lcmonitor.service` |
+| 每周一 07:00 | 另行定时重启 | 保留已存在的 `lcmonitor.service` 重启任务 |
+| 日期初期值更新 | 应用重新加载时取得日期 | 应用重新加载时取得日期 |
+
+本次对应沿用现行的运行方式：
+
+- 每日重启以实际发生日志轮转为条件。
+- 周一保留凌晨日志轮转后的重启及 07:00 定时重启。
+- 月份在跨月后的应用重新加载时更新，并非保证在每月 1 日 00:00 即时更新。
