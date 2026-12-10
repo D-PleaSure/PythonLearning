@@ -5,9 +5,33 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
+sudo grep -RniE 'httpd|apache|restart|stop|start|reload|postrotate|prerotate|lastaction' \
+  /etc/logrotate.conf /etc/logrotate.d
 
-fc-scan --format '%{family}\n%{style}\n%{fontversion}\n' /usr/lib/jvm/java-11-openjdk-11.0.14.1.1-6.el8.x86_64/lib/fonts/SUJPMLF.TTF
+sudo cat /etc/logrotate.d/httpd
 
+sudo cat /etc/anacrontab
+sudo cat /etc/crontab
+sudo ls -l /etc/cron.daily /etc/cron.d
+
+sudo grep -RniE 'httpd|apache|logrotate|restart|anacron' \
+  /etc/cron.daily /etc/cron.d /etc/crontab /etc/anacrontab
+
+sudo systemctl list-timers --all --no-pager
+
+sudo systemctl cat 实际名称.timer
+sudo systemctl cat 实际名称.service
+
+sudo journalctl \
+  --since "2026-12-08 02:00:00" \
+  --until "2026-12-08 02:35:00" \
+  --no-pager |
+grep -Ei 'cron|anacron|logrotate|httpd|apache|sudo|COMMAND'
+
+每日调度设置
+→ 执行维护或日志轮转脚本
+→ 脚本调用 Apache 重启命令
+→ 02:27 的 httpd 停止、启动日志
 
 
 
