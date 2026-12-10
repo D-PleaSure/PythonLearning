@@ -5,15 +5,9 @@ http://127.0.0.1:8000/lcmonitor/index/
 
 
 
-# 查看服务定义及启动命令
-sudo systemctl cat lcmonitor.service
+sudo cat /etc/logrotate.d/nginx
 
-# 查看运行账号、日志输出方式
-sudo systemctl show lcmonitor.service \
-  -p User -p Group -p ExecStart -p WorkingDirectory \
-  -p StandardOutput -p StandardError
+sudo grep -RniE '^[[:space:]]*(access_log|error_log|proxy_pass|upstream|server[[:space:]]+127\.0\.0\.1:8000)' \
+  /etc/nginx
 
-# 查看现有轮转规则，避免重复匹配同一日志
-sudo ls -l /etc/logrotate.d
-sudo cat /etc/logrotate.conf
-sudo grep -RniE 'lcmonitor|gunicorn|uvicorn|uwsgi' /etc/logrotate.d
+
