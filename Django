@@ -1,434 +1,96 @@
-New-NetFirewallRule -DisplayName "LCMonitor LAN Test 8000" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8000 -RemoteAddress LocalSubnet -Profile Any
+看到了！结合刚才的三张照片，现在基本可以确定你的原表结构了。我们可以直接引用原 Schedule，不需要重复录入作业信息。
 
-http://192.168.50.234:8000/lcmonitor/index/
-http://127.0.0.1:8000/lcmonitor/index/
+① 原表列对应关系
 
+列	项目	用途
+E	工程	区分测试阶段等
+G	成果物名	区分具体机能
+H	要約	具体作业内容
+I	担当者	筛选成员
+J	予定工数	计算每日工数（根据前图推测）
+K	実績工数	后续可用于进度管理
+L	開始日	调整后
+M	終了日	调整后
+N	開始日	调整前
+O	終了日	调整前
 
+因为你的「要約」中有很多重复的 A 作成、B 内部レビュー，所以甘特图中最好也显示工程和成果物名，否则无法区分具体在做哪个机能。
 
-# LCMonitor 新环境定期重启配置调查及对应报告
+② 甘特图的设计
 
-## 1. 目的与背景
+担当者別作業明細
 
-新环境出现画面默认月份未随月份变化更新的现象。
+担当者
 
-代码调查确认，默认月份在表单模块加载时取得，并作为初期值保存在应用进程中。重新打开画面不会重新执行该日期取得处理。该写法在原始代码中已经存在。
+Aさん
 
-本地实际确认：重新启动服务器后，画面能够显示与现行系统一致的月份。
+対象期間
 
-本次按照“与现行运行方式一致”的要求，调查并补充新环境的定期重启处理，不修改 Python 日期取得代码。
+2027/1/12 ～ 2027/1/19
 
-## 2. 调查结论
+模拟数据。红色表示当日预计工数超过1人日。
 
-现行环境通过以下两种处理重启应用：
+③ 开始制作 Excel
 
-1. 每日日志轮转后重启 Apache。
-2. 每周一 07:00 另行定时重启。
+先新建一个 Sheet，命名为 担当者別作業明細。
 
-新环境已经配置每周一 07:00 重启 `lcmonitor.service`，也具备每日日志轮转的调度基础，但 Nginx 日志轮转后仅重新打开日志，没有重启 LCMonitor。
+设置以下单元格：
 
-本次在 `/etc/logrotate.d/nginx` 的 `postrotate` 中追加：
+单元格	内容
+A1	担当者
+B1	输入成员姓名（与原表一致）
+A2	対象開始日
+B2	2027/1/4
+A3	対象終了日
+B3	2027/2/1
 
-    /usr/bin/systemctl restart lcmonitor.service
+第5行设置表头：
 
-配置已保存，编辑临时文件已清理，手动重启验证通过。每日自动触发结果尚待确认。
+列	表头
+A	工程
+B	成果物名
+C	要約
+D	担当者
+E	予定工数
+F	開始日
+G	終了日
+H	営業日数
+I	日別工数
+J以后	甘特图日期
 
-## 3. 现行环境调查
+④ 自动提取指定成员的作业
 
-### 3.1 确认重启记录
+假设你的原表是「05.テスト計画」，在新 Sheet 的 A6 输入：
 
-执行命令：
+=FILTER(CHOOSE({1,2,3,4,5,6,7},'05.テスト計画'!E2:E2000,'05.テスト計画'!G2:G2000,'05.テスト計画'!H2:H2000,'05.テスト計画'!I2:I2000,'05.テスト計画'!J2:J2000,'05.テスト計画'!L2:L2000,'05.テスト計画'!M2:M2000),('05.テスト計画'!I2:I2000=$B$1)*('05.テスト計画'!L2:L2000<=$B$3)*('05.テスト計画'!M2:M2000>=$B$2)*('05.テスト計画'!L2:L2000<>""),"")
 
-    sudo journalctl -u httpd \
-      --since "2026-11-25 00:00:00" \
-      --until "2026-12-09 00:00:00" \
-      --no-pager |
-    grep -E 'Stopping|Stopped|Starting|Started'
+这个公式会自动填充 A～G 列。
 
-执行结果：
+H6（営業日数）：
 
-- 调查期间每天凌晨均存在 Apache 停止及启动记录。
-- 每日执行时间不固定，约在 02:07～02:44。
-- 11 月 30 日、12 月 7 日为周一，除凌晨重启外，07:00 还有一次重启。
+=IF(F6="","",NETWORKDAYS(F6,G6,祝日!$B$3:$B$100))
 
-### 3.2 确认每日重启的触发配置
+I6（日別工数）：
 
-执行命令：
+=IFERROR(E6/H6,"")
 
-    sudo grep -RniE \
-      'httpd|apache|restart|stop|start|reload|postrotate|prerotate|lastaction' \
-      /etc/logrotate.conf /etc/logrotate.d
+J5（甘特图第一个工作日）：
 
-    sudo cat /etc/logrotate.d/httpd
+=WORKDAY($B$2-1,1,祝日!$B$3:$B$100)
 
-确认配置：
+K5（下一个工作日，向右拖拽）：
 
-    /var/log/httpd/*log {
-        daily
-        missingok
-        notifempty
-        sharedscripts
-        delaycompress
-        postrotate
-            which python > /home/apl/python.txt
-            /bin/systemctl restart httpd.service > /dev/null 2>/dev/null || true
-        endscript
-    }
+=IF(J5="","",IF(WORKDAY(J5,1,祝日!$B$3:$B$100)>$B$3,"",WORKDAY(J5,1,祝日!$B$3:$B$100)))
 
-确认结果：
+J6（甘特图中的工数，向右、向下拖拽）：
 
-- Apache 日志按日轮转。
-- 日志轮转后执行 `httpd.service` 重启。
-- `sharedscripts` 使同一组日志轮转时只执行一次后续处理。
-- 配置包含 `missingok`、`notifempty`，因此重启以实际发生日志轮转为条件。
+=IF(OR($F6="",J$5=""),"",IF(AND(J$5>=$F6,J$5<=$G6),$I6,""))
 
-### 3.3 确认每日调度流程
+还有一点需要注意：目前采用的是予定工数在整个作业期间平均分配的计算方式，而且只应该统计实际作业行，如果父任务也包含汇总工数，需要排除父任务，否则工数可能会被重复计算。
 
-执行命令：
+你再把 I、J、K 列附近拍一下，我想确认两个地方：
 
-    sudo cat /etc/cron.d/0hourly
-    sudo cat /etc/cron.hourly/0anacron
-    sudo cat /etc/anacrontab
-    sudo cat /etc/cron.daily/logrotate
-    sudo cat /etc/logrotate.conf
+* J列是不是「予定工数」。
+* 父任务的予定工数是否为空，还是已经汇总了子任务的工数。
 
-确认结果：
-
-| 配置文件 | 确认内容 |
-|---|---|
-| `/etc/cron.d/0hourly` | 每小时 01 分执行 `/etc/cron.hourly` |
-| `/etc/cron.hourly/0anacron` | 检查当日执行情况后调用 `/usr/sbin/anacron -s` |
-| `/etc/anacrontab` | `START_HOURS_RANGE=2-5`、`RANDOM_DELAY=45` |
-| `/etc/anacrontab` | `1 5 cron.daily nice run-parts /etc/cron.daily` |
-| `/etc/cron.daily/logrotate` | 执行 `/usr/sbin/logrotate /etc/logrotate.conf` |
-| `/etc/logrotate.conf` | 通过 `include /etc/logrotate.d` 读取各服务规则 |
-
-每日处理流程：
-
-    cron
-      → /etc/cron.hourly/0anacron
-      → anacron
-      → /etc/cron.daily/logrotate
-      → Apache 日志轮转
-      → postrotate
-      → httpd.service 重启
-
-随机延迟配置与每日重启分钟数不同的现象相符。
-
-## 4. 新环境调查
-
-### 4.1 确认每周一重启任务
-
-执行命令：
-
-    sudo crontab -l
-    sudo cat /etc/crontab
-
-root 的 crontab 已存在：
-
-    0 7 * * 1 /usr/bin/systemctl restart lcmonitor.service
-
-确认结果：
-
-- 已配置每周一 07:00 重启 LCMonitor。
-- `/etc/crontab` 中未发现其他实际任务。
-- 保留现有周一任务，不重复添加。
-
-### 4.2 确认每日调度基础
-
-执行命令：
-
-    sudo grep -RniE 'httpd|apache|restart|logrotate|anacron' \
-      /etc/cron.d /etc/cron.daily /etc/cron.weekly /etc/cron.hourly
-
-    sudo cat /etc/anacrontab
-    sudo cat /etc/cron.daily/logrotate
-    sudo systemctl list-timers --all --no-pager
-
-确认结果：
-
-- 存在 `/etc/cron.hourly/0anacron`。
-- 存在 `/etc/cron.daily/logrotate`，调用 `/etc/logrotate.conf`。
-- anacron 配置同样包含 `START_HOURS_RANGE=2-5`、`RANDOM_DELAY=45` 及每日任务。
-- 查询的 systemd timer 列表中没有 logrotate 定时器。
-
-新环境已有每日日志轮转的调度基础，无需新增每日 cron。
-
-### 4.3 确认 LCMonitor 启动方式
-
-执行命令：
-
-    sudo systemctl cat lcmonitor.service --no-pager
-
-    sudo systemctl show lcmonitor.service \
-      -p User -p Group -p ExecStart -p WorkingDirectory \
-      -p StandardOutput -p StandardError \
-      --no-pager
-
-确认结果：
-
-| 项目 | 内容 |
-|---|---|
-| 服务 | `lcmonitor.service` |
-| 应用服务器 | Gunicorn |
-| 运行用户／组 | `lcsuser`／`lcs` |
-| 工作目录 | `/home/lcsuser/djcode312/project` |
-| 监听地址 | `127.0.0.1:8000` |
-| worker 数 | `2` |
-| 应用入口 | `mysite.wsgi:application` |
-| 标准输出 | `journal` |
-| 标准错误 | `inherit` |
-
-Gunicorn 启动参数包含：
-
-    --access-logfile -
-    --error-logfile -
-
-新环境的应用由独立的 Gunicorn 服务运行，因此需要重启 `lcmonitor.service`。仅通知 Nginx 重新打开日志，不会重新加载应用中的表单定义。
-
-### 4.4 确认日志轮转规则
-
-执行命令：
-
-    sudo ls -l /etc/logrotate.d
-    sudo cat /etc/logrotate.conf
-
-    sudo grep -RniE 'lcmonitor|gunicorn|uvicorn|uwsgi' \
-      /etc/logrotate.d
-
-确认结果：
-
-- 存在 `/etc/logrotate.d/nginx`。
-- 未检索到 LCMonitor、Gunicorn 等相关配置。
-- `/etc/logrotate.conf` 包含：
-
-    weekly
-    rotate 4
-    create
-    dateext
-    include /etc/logrotate.d
-
-`weekly` 为全局默认值，Nginx 规则中的 `daily` 覆盖该值。
-
-### 4.5 确认 Nginx 与 LCMonitor 的关系
-
-执行命令：
-
-    sudo cat /etc/logrotate.d/nginx
-
-    sudo grep -RniE \
-      '^[[:space:]]*(access_log|error_log|proxy_pass|upstream|server[[:space:]]+127\.0\.0\.1:8000)' \
-      /etc/nginx
-
-确认配置：
-
-    access_log /var/log/nginx/lcmonitor_access.log;
-    error_log /var/log/nginx/lcmonitor_error.log;
-    proxy_pass http://127.0.0.1:8000;
-
-修改前的日志轮转规则：
-
-    /var/log/nginx/*.log {
-        daily
-        missingok
-        rotate 52
-        compress
-        delaycompress
-        notifempty
-        create 640 nginx adm
-        sharedscripts
-        postrotate
-            if [ -f /run/nginx.pid ]; then
-                kill -USR1 `cat /run/nginx.pid`
-            fi
-        endscript
-    }
-
-确认结果：
-
-- Nginx 将请求转发至 LCMonitor 的 Gunicorn 服务。
-- LCMonitor 的访问及错误日志已包含在 Nginx 轮转规则中。
-- Nginx 日志已按日轮转。
-- 原来的 `postrotate` 未包含 LCMonitor 重启处理。
-
-## 5. 实施的配置修改
-
-### 5.1 修改对象
-
-    /etc/logrotate.d/nginx
-
-编辑命令：
-
-    sudo vi /etc/logrotate.d/nginx
-
-### 5.2 修改前后
-
-修改前：
-
-    postrotate
-        if [ -f /run/nginx.pid ]; then
-            kill -USR1 `cat /run/nginx.pid`
-        fi
-    endscript
-
-修改后：
-
-    postrotate
-        if [ -f /run/nginx.pid ]; then
-            kill -USR1 `cat /run/nginx.pid`
-        fi
-        /usr/bin/systemctl restart lcmonitor.service
-    endscript
-
-保存后执行：
-
-    sudo cat /etc/logrotate.d/nginx
-
-确认结果：
-
-- 新增的重启命令已保存在 `postrotate` 内。
-- 命令位于 `fi` 之后、`endscript` 之前。
-- 原有 Nginx 日志重新打开处理保持不变。
-- 日志轮转周期、保留份数、压缩及权限配置保持不变。
-- 每周一 07:00 的任务保持不变。
-- Python、Gunicorn 启动配置和 anacron 配置未修改。
-
-## 6. 配置检查时的问题及处理
-
-### 6.1 检查中发现编辑临时文件
-
-执行命令：
-
-    sudo logrotate -d /etc/logrotate.conf
-
-输出包含：
-
-    reading config file .nginx.swp
-    error: .nginx.swp:1 unknown option 'b' -- ignoring line
-
-原因：
-
-之前的 vi 编辑会话被挂起，留下了 `/etc/logrotate.d/.nginx.swp`。logrotate 将该临时文件作为配置读取，产生错误。
-
-`-d` 为调试检查模式，此次没有实际轮转日志，也没有执行重启。
-
-### 6.2 退出挂起的编辑会话
-
-执行命令：
-
-    jobs -l
-
-确认存在挂起任务：
-
-    sudo vi /etc/logrotate.d/nginx
-
-执行：
-
-    fg %1
-
-恢复原编辑会话后，按 `Esc`，输入 `:q!` 并回车，放弃旧会话中的修改并退出，避免覆盖后来保存的配置。
-
-随后执行：
-
-    sudo ls -la /etc/logrotate.d/.nginx*
-
-结果：
-
-    没有那个文件或目录
-
-确认编辑临时文件已清理。
-
-清理后完整执行 `logrotate -d` 的无错误输出尚未纳入本报告的验证记录。
-
-## 7. 手动重启验证
-
-### 7.1 执行命令
-
-    sudo systemctl restart lcmonitor.service
-
-    sudo systemctl status lcmonitor.service --no-pager -l
-
-    sudo journalctl -u lcmonitor.service \
-      --since "5 minutes ago" --no-pager
-
-### 7.2 执行结果
-
-| 确认项目 | 实际结果 |
-|---|---|
-| 重启时间 | 2026/12/10 16:28:17～18 JST |
-| 原进程停止 | 收到 `term` 后正常退出 |
-| 服务停止结果 | `lcmonitor.service: Succeeded.` |
-| 新服务状态 | `active (running)` |
-| 新主进程 PID | `28623` |
-| 新 worker PID | `28625`、`28626` |
-| worker 数 | `2` |
-| 监听地址 | `127.0.0.1:8000` |
-| 本次启动日志 | 未见启动错误 |
-
-关键日志：
-
-    Stopping LCMonitor Django Gunicorn Service...
-    Handling signal: term
-    Worker exiting
-    Shutting down: Master
-    lcmonitor.service: Succeeded.
-    Stopped LCMonitor Django Gunicorn Service.
-    Started LCMonitor Django Gunicorn Service.
-    Starting gunicorn 23.0.0
-    Listening at: http://127.0.0.1:8000
-    Booting worker with pid: 28625
-    Booting worker with pid: 28626
-
-结论：
-
-手动重启验证通过。旧进程正常退出，新主进程及两个 worker 正常启动。
-
-本次确认的是服务手动重启，不代表已验证每日日志轮转自动触发重启。
-
-## 8. 尚待确认事项
-
-| 项目 | 状态 |
-|---|---|
-| 重启命令已保存至轮转配置 | 已确认 |
-| vi 临时文件已清理 | 已确认 |
-| 手动重启及服务启动状态 | 已确认 |
-| 清理后完整 logrotate 配置检查结果 | 待记录 |
-| 重启后画面默认月份及检索结果 | 待记录 |
-| 每日日志轮转自动触发应用重启 | 待确认 |
-
-配置检查命令：
-
-    sudo logrotate -d /etc/logrotate.conf
-
-次日自动重启确认命令：
-
-    sudo journalctl -u lcmonitor.service --since today --no-pager
-
-确认要点：
-
-- 凌晨是否出现对应的停止及启动记录。
-- 重启后服务是否正常运行。
-- 画面默认月份及检索是否正常。
-
-## 9. 对应后的运行方式
-
-每日处理流程：
-
-    anacron
-      → logrotate
-      → Nginx 日志轮转
-      → Nginx 重新打开日志
-      → lcmonitor.service 重启
-      → 新应用进程加载表单时重新取得日期
-
-| 时机 | 现行环境 | 新环境 |
-|---|---|---|
-| 每日日志轮转后 | 重启 Apache 中运行的应用 | 重启 lcmonitor.service |
-| 每周一 07:00 | 另行定时重启 | 保留已有的 lcmonitor.service 重启任务 |
-| 日期初期值更新 | 应用重新加载时取得日期 | 应用重新加载时取得日期 |
-
-运行条件：
-
-- 每日重启以实际发生日志轮转为条件。
-- 新规则覆盖 `/var/log/nginx/*.log`，其中任一日志轮转时执行一次应用重启。
-- 周一保留凌晨日志轮转后的重启及 07:00 定时重启。
-- 月份在跨月后的应用重新加载时更新，不保证每月 1 日 00:00 即时更新。
+这两个地方确认好，甘特图的每日工数统计才不会出现偏差。
