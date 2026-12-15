@@ -1,9 +1,1 @@
-Set-Location -LiteralPath 'D:\LC\local_database'
-Get-Item -LiteralPath .\compose.xe.yaml
-
-$env:ORACLE_PWD = [System.Net.NetworkCredential]::new('', (Read-Host '设置本地 SYSTEM 密码' -AsSecureString)).Password
-docker compose -f compose.xe.yaml pull db
-
-
-docker compose -f compose.xe.yaml up -d db
-docker compose -f compose.xe.yaml logs -f db
+curl.exe -I --connect-timeout 10 --max-time 20 https://container-registry.oracle.com/v2/
