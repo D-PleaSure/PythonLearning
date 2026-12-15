@@ -1,6 +1,3 @@
-rg -n -C 8 'read[[:space:]]+mode|\$mode|\$\{mode\}|^[[:space:]]*1[[:space:]]*\)' ./入口脚本.sh
-rg -ni '\b(expdp|exp|dbms_datapump|parfile|dumpfile)\b|expdat_' \
-  --glob '!**/DATA_FILE/**' --glob '!*.dmp*' .
-
-grep -rInE --exclude-dir=DATA_FILE --exclude='*.dmp*' \
-  '(^|[^[:alnum:]_])(expdp|exp|DBMS_DATAPUMP|PARFILE|DUMPFILE)([^[:alnum:]_]|$)|expdat_' .
+grep -raniE --include='*.sh' --include='*.sql' --include='*.par' \
+  -C 3 '(^|[^[:alnum:]_])(expdp|exp|dbms_datapump|parfile|dumpfile)([^[:alnum:]_]|$)|expdat_' \
+  /opt/home/oracle/tool/f_o2o/common/shell
