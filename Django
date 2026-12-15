@@ -1,10 +1,4 @@
-docker compose -f compose.xe.yaml exec -u oracle db sqlplus / as sysdba
+GRANT READ, WRITE ON DIRECTORY LOCAL_DUMP_DIR TO LCSLOCAL;
 
-ALTER SESSION SET CONTAINER = XEPDB1;
-
-CREATE OR REPLACE DIRECTORY LOCAL_DUMP_DIR
-  AS '/opt/oracle/oradata/dpump';
-
-GRANT READ, WRITE ON DIRECTORY LOCAL_DUMP_DIR TO SYSTEM;
-
-EXIT
+$sourceSchema = Read-Host '输入 dump 里的原 schema 名'
+docker compose -f compose.xe.yaml exec db impdp 'LCSLOCAL@//localhost:1521/XEPDB1' DIRECTORY=LOCAL_DUMP_DIR DUMPFILE=expdat_ISTR0180.dmp LOGFILE=import_istr0180.log CONTENT=DATA_ONLY TABLE_EXISTS_ACTION=APPEND "SCHEMAS=$sourceSchema" "REMAP_SCHEMA=${sourceSchema}:LCSLOCAL"
