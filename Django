@@ -1,1 +1,20 @@
-docker exec oracle21c-xe-local-db-1 grep -E 'KUP-11007|ORA-12899|out of [0-9]+ rows|completed' /opt/oracle/oradata/dpump/import_istr0180_tables.log | Select-Object -Unique
+SELECT
+    a.table_name AS child_table,
+    a.constraint_name,
+    a.status,
+    b.table_name AS parent_table
+FROM all_constraints a
+JOIN all_constraints b
+    ON a.r_owner = b.owner
+    AND a.r_constraint_name = b.constraint_name
+WHERE a.owner = 'LCS103DBO'
+AND a.constraint_name = 'SYS_C002327833';
+
+SELECT
+    table_name,
+    column_name,
+    position
+FROM all_cons_columns
+WHERE owner = 'LCS103DBO'
+AND constraint_name = 'SYS_C002327833'
+ORDER BY position;
