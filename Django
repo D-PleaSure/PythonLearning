@@ -1,1 +1,1 @@
-impdp 'SYSTEM@"localhost:1521/XEPDB1"' DIRECTORY=LOCAL_DUMP_DIR DUMPFILE=expdat_ISTR0180.dmp LOGFILE=import_istr0180_tables.log CONTENT=DATA_ONLY TABLE_EXISTS_ACTION=APPEND TABLES=LCS103DBO.% REMAP_SCHEMA=LCS103DBO:LCSLOCAL
+docker exec oracle21c-xe-local-db-1 grep -E 'KUP-11007|ORA-12899|out of [0-9]+ rows|completed' /opt/oracle/oradata/dpump/import_istr0180_tables.log | Select-Object -Unique
