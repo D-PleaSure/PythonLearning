@@ -1,6 +1,3 @@
-dump='/opt/home/oracle/tool/f_o2o/common/DATA_FILE/VER26.8/duyangyang/dump/expdat_ISTR0120.dmp.bz2.rishi_kakunin'
-bzip2 -tv < "$dump"
-
-grep -raniE -C 6 --include='*.sh' \
-  '(^|[^[:alnum:]_])impdp([^[:alnum:]_]|$)|t_impdat' \
-  /opt/home/oracle/tool/f_o2o/common/shell
+grep -aniE -C 2 \
+  'sqlplus|\.sql|create[[:space:]]+(user|table|tablespace)|param_schema|PARAM_FILE_[PC]' \
+  /opt/home/oracle/tool/f_o2o/common/shell/t_impdat.sh
