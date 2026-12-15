@@ -1,4 +1,3 @@
-GRANT READ, WRITE ON DIRECTORY LOCAL_DUMP_DIR TO LCSLOCAL;
+docker compose -f compose.xe.yaml exec db bash
 
-$sourceSchema = Read-Host '输入 dump 里的原 schema 名'
-docker compose -f compose.xe.yaml exec db impdp 'LCSLOCAL@//localhost:1521/XEPDB1' DIRECTORY=LOCAL_DUMP_DIR DUMPFILE=expdat_ISTR0180.dmp LOGFILE=import_istr0180.log CONTENT=DATA_ONLY TABLE_EXISTS_ACTION=APPEND "SCHEMAS=$sourceSchema" "REMAP_SCHEMA=${sourceSchema}:LCSLOCAL"
+impdp 'LCSLOCAL@"localhost:1521/XEPDB1"' DIRECTORY=LOCAL_DUMP_DIR DUMPFILE=expdat_ISTR0180.dmp LOGFILE=import_istr0180.log CONTENT=DATA_ONLY TABLE_EXISTS_ACTION=APPEND SCHEMAS=LCS103DBO REMAP_SCHEMA=LCS103DBO:LCSLOCAL
