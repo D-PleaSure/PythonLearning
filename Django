@@ -1,1 +1,6 @@
-docker ps -a --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"
+Set-Location -LiteralPath "$env:USERPROFILE\dbcreatetool"
+$env:ORACLE_PWD = [System.Net.NetworkCredential]::new('', (Read-Host '设置新数据库的 SYSTEM 密码' -AsSecureString)).Password
+docker compose -f compose.xe.yaml pull db
+
+docker compose -f compose.xe.yaml up -d db
+docker compose -f compose.xe.yaml logs -f db
