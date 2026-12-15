@@ -1,2 +1,1 @@
-sed -n '1,452p' /opt/home/oracle/tool/f_o2o/common/shell/t_impdat.sh |
-  grep -aniE -C 2 'sqlplus|\.sql|PARAM_FILE_[PC]|schema_dmp_(old|new)'
+docker version --format 'Server={{.Server.Version}} OS={{.Server.Os}} Arch={{.Server.Arch}}'
