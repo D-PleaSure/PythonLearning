@@ -1,3 +1,7 @@
-docker compose -f compose.xe.yaml exec db bash
+impdp 'SYSTEM@"localhost:1521/XEPDB1"' DIRECTORY=LOCAL_DUMP_DIR DUMPFILE=expdat_ISTR0180.dmp LOGFILE=inspect_istr0180.log JOB_NAME=INSPECT_ISTR0180 MASTER_ONLY=YES
 
-impdp 'LCSLOCAL@"localhost:1521/XEPDB1"' DIRECTORY=LOCAL_DUMP_DIR DUMPFILE=expdat_ISTR0180.dmp LOGFILE=import_istr0180.log CONTENT=DATA_ONLY TABLE_EXISTS_ACTION=APPEND SCHEMAS=LCS103DBO REMAP_SCHEMA=LCS103DBO:LCSLOCAL
+SELECT object_schema, COUNT(*) AS object_count
+FROM system.inspect_istr0180
+WHERE object_schema IS NOT NULL
+GROUP BY object_schema
+ORDER BY object_count DESC;
