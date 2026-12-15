@@ -1,15 +1,10 @@
-Set-Location -LiteralPath 'D:\LC\local_database'
-docker compose -f compose.xe.yaml exec db mkdir -p /opt/oracle/oradata/dpump
-docker compose -f compose.xe.yaml cp .\expdat_ISTR0120.dmp db:/opt/oracle/oradata/dpump/expdat_ISTR0120.dmp
+docker compose -f compose.xe.yaml exec -u oracle db sqlplus / as sysdba
 
-CREATE OR REPLACE DIRECTORY LOCAL_DUMP_DIR AS '/opt/oracle/oradata/dpump';
+ALTER SESSION SET CONTAINER = XEPDB1;
 
-$sourceSchema = Read-Host '输入 dump 里的原 schema 名'
-docker compose -f compose.xe.yaml exec db impdp 'SYSTEM@//localhost:1521/XEPDB1' DIRECTORY=LOCAL_DUMP_DIR DUMPFILE=expdat_ISTR0120.dmp LOGFILE=import_istr0120.log CONTENT=DATA_ONLY TABLE_EXISTS_ACTION=APPEND "SCHEMAS=$sourceSchema" "REMAP_SCHEMA=${sourceSchema}:LCSLOCAL"
+CREATE OR REPLACE DIRECTORY LOCAL_DUMP_DIR
+  AS '/opt/oracle/oradata/dpump';
 
+GRANT READ, WRITE ON DIRECTORY LOCAL_DUMP_DIR TO SYSTEM;
 
-Set-Location -LiteralPath 'D:\LC\local_database'
-Get-ChildItem -File -Filter 'expdat_ISTR0180*' | ForEach-Object {
-    $_.Name
-    Format-Hex -LiteralPath $_.FullName | Select-Object -First 1
-}
+EXIT
