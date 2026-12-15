@@ -1,1 +1,1 @@
-docker version --format 'Server={{.Server.Version}} OS={{.Server.Os}} Arch={{.Server.Arch}}'
+docker ps -a --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"
