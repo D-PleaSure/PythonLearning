@@ -1,20 +1,3 @@
-SELECT
-    a.table_name AS child_table,
-    a.constraint_name,
-    a.status,
-    b.table_name AS parent_table
-FROM all_constraints a
-JOIN all_constraints b
-    ON a.r_owner = b.owner
-    AND a.r_constraint_name = b.constraint_name
-WHERE a.owner = 'LCS103DBO'
-AND a.constraint_name = 'SYS_C002327833';
+expdp 'SYSTEM@"localhost:1521/XEPDB1"' DIRECTORY=LOCAL_DUMP_DIR DUMPFILE=expdat_LCSLOCAL.dmp LOGFILE=export_LCSLOCAL.log SCHEMAS=LCSLOCAL CONTENT=DATA_ONLY VERSION=19.0
 
-SELECT
-    table_name,
-    column_name,
-    position
-FROM all_cons_columns
-WHERE owner = 'LCS103DBO'
-AND constraint_name = 'SYS_C002327833'
-ORDER BY position;
+docker compose -f compose.xe.sjis.yaml cp db:/opt/oracle/oradata/dpump/expdat_LCSLOCAL.dmp .\expdat_LCSLOCAL.dmp
