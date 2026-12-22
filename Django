@@ -1,6 +1,3 @@
-SELECT 'TBL_ME_DESIGN' AS TABLE_NAME, COUNT(*) AS CNT
-FROM TBL_ME_DESIGN
-UNION ALL
-SELECT 'TBL_TH_PL_DEFINITION', COUNT(*)
-FROM TBL_TH_PL_DEFINITION;
+getComputedStyle(document.documentElement).fontSize
 
+getComputedStyle(document.body).fontSize
