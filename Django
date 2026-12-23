@@ -1,6 +1,37 @@
-$missing = Compare-Object (Import-Csv .\repo-source.csv) (Import-Csv .\repo-local.csv) -Property CATEGORY,DOMAIN,TYPE,CONFIG_ID |
-    Where-Object { $_.SideIndicator -eq '<=' -and $_.CATEGORY -eq 'CMN' -and $_.DOMAIN -eq 'presentation' -and $_.TYPE -eq 'property' }
+新建 Sheet「機能別習熟度集計」，设置下列列标题。
+列	标题
+A	機能分類1
+B	機能数
+C	A：レベル0
+D	A：レベル1
+E	A：レベル2
+F	B：レベル0
+G	B：レベル1
+H	B：レベル2
+I	C：レベル0
+J	C：レベル1
+K	C：レベル2
 
-$ids = ($missing | ForEach-Object { "'" + $_.CONFIG_ID + "'" }) -join ', '
+=SORT(UNIQUE(FILTER('LC機能別スキル'!B7:B2000,'LC機能別スキル'!B7:B2000<>"")))
+=COUNTIF('LC機能別スキル'!$B$7:$B$2000,$A2)
+=COUNTIFS('LC機能別スキル'!$B$7:$B$2000,$A2,'LC機能別スキル'!$M$7:$M$2000,"0*")
+=COUNTIFS('LC機能別スキル'!$B$7:$B$2000,$A2,'LC機能別スキル'!$M$7:$M$2000,"1*")
+=COUNTIFS('LC機能別スキル'!$B$7:$B$2000,$A2,'LC機能別スキル'!$M$7:$M$2000,"2*")
 
-"SELECT * FROM TBL_TH_PL_DEFINITION WHERE CATEGORY='CMN' AND DOMAIN='presentation' AND TYPE='property' AND CONFIG_ID IN ($ids);"
+列	标题
+L	A：習熟度
+M	B：習熟度
+N	C：習熟度
+=IFERROR((D2+E2*2)/(B2*2),0)
+=IFERROR((G2+H2*2)/(B2*2),0)
+=IFERROR((J2+K2*2)/(B2*2),0)
+
+=COUNTIFS(
+'LC機能別スキル'!$B$7:$B$2000,$A2,
+'LC機能別スキル'!$M$7:$M$2000,"<>2*",
+'LC機能別スキル'!$N$7:$N$2000,"<>2*",
+'LC機能別スキル'!$O$7:$O$2000,"<>2*")
+
+=IFERROR(O2/B2,0)
+=IF(P2>=50%,"高",IF(P2>0,"中","低"))
+=IF(COUNTIF(L2:N2,MAX(L2:N2))>1,"要調整",INDEX($L$1:$N$1,1,MATCH(MAX(L2:N2),L2:N2,0)))
