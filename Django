@@ -1,3 +1,5 @@
-getComputedStyle(document.documentElement).fontSize
+$jar = Get-ChildItem 'C:\gaea-dev\gradlehome\caches\modules-2\files-2.1\com.nri.themis' -Recurse -Filter 'themis-web-2.2.4.jar' | Select-Object -First 1
 
-getComputedStyle(document.body).fontSize
+& 'C:\gaea-dev\jdk\bin\javap.exe' -classpath $jar.FullName -p -c com.nri.themis.web.definition.service.DefaultViewPropertyService | Select-String 'getFontSize' -Context 3,25
+
+
