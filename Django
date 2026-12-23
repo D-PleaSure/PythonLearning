@@ -2,4 +2,5 @@ $jar = Get-ChildItem 'C:\gaea-dev\gradlehome\caches\modules-2\files-2.1\com.nri.
 
 & 'C:\gaea-dev\jdk\bin\javap.exe' -classpath $jar.FullName -p -c com.nri.themis.web.definition.service.DefaultViewPropertyService | Select-String 'getFontSize' -Context 3,25
 
-
+& 'C:\gaea-dev\jdk\bin\javap.exe' -classpath $jar.FullName -p -c com.nri.themis.web.definition.service.DefaultViewPropertyService |
+    Select-String 'getValues\(java.lang.String\)' -Context 0,60
