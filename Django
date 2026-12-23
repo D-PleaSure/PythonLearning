@@ -1,8 +1,6 @@
-SELECT DISTINCT CATEGORY, DOMAIN, TYPE, CONFIG_ID
-FROM TBL_TH_PL_DEFINITION
-ORDER BY CATEGORY, DOMAIN, TYPE, CONFIG_ID;
+$missing = Compare-Object (Import-Csv .\repo-source.csv) (Import-Csv .\repo-local.csv) -Property CATEGORY,DOMAIN,TYPE,CONFIG_ID |
+    Where-Object { $_.SideIndicator -eq '<=' -and $_.CATEGORY -eq 'CMN' -and $_.DOMAIN -eq 'presentation' -and $_.TYPE -eq 'property' }
 
+$ids = ($missing | ForEach-Object { "'" + $_.CONFIG_ID + "'" }) -join ', '
 
-cd D:\LC\local_database
-
-Compare-Object (Import-Csv .\repo-source.csv) (Import-Csv .\repo-local.csv) -Property CATEGORY,DOMAIN,TYPE,CONFIG_ID | Format-Table -AutoSize
+"SELECT * FROM TBL_TH_PL_DEFINITION WHERE CATEGORY='CMN' AND DOMAIN='presentation' AND TYPE='property' AND CONFIG_ID IN ($ids);"
