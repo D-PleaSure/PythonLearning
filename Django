@@ -18,20 +18,24 @@ K	C：レベル2
 =COUNTIFS('LC機能別スキル'!$B$7:$B$2000,$A2,'LC機能別スキル'!$M$7:$M$2000,"1*")
 =COUNTIFS('LC機能別スキル'!$B$7:$B$2000,$A2,'LC機能別スキル'!$M$7:$M$2000,"2*")
 
-列	标题
-L	A：習熟度
-M	B：習熟度
-N	C：習熟度
-=IFERROR((D2+E2*2)/(B2*2),0)
-=IFERROR((G2+H2*2)/(B2*2),0)
-=IFERROR((J2+K2*2)/(B2*2),0)
+UVW
+=IFERROR(SUMPRODUCT(C3:H3,{0,1,2,3,4,5})/($B3*5),0)
+=IFERROR(SUMPRODUCT(I3:N3,{0,1,2,3,4,5})/($B3*5),0)
+=IFERROR(SUMPRODUCT(O3:T3,{0,1,2,3,4,5})/($B3*5),0)
 
-=COUNTIFS(
-'LC機能別スキル'!$B$7:$B$2000,$A2,
-'LC機能別スキル'!$M$7:$M$2000,"<>2*",
-'LC機能別スキル'!$N$7:$N$2000,"<>2*",
-'LC機能別スキル'!$O$7:$O$2000,"<>2*")
+XYZ
+=IFERROR(SUM(F3:H3)/$B3,0)
+=IFERROR(SUM(L3:N3)/$B3,0)
+=IFERROR(SUM(R3:T3)/$B3,0)
 
-=IFERROR(O2/B2,0)
-=IF(P2>=50%,"高",IF(P2>0,"中","低"))
-=IF(COUNTIF(L2:N2,MAX(L2:N2))>1,"要調整",INDEX($L$1:$N$1,1,MATCH(MAX(L2:N2),L2:N2,0)))
+AA3
+=SUMPRODUCT(
+('LC機能別スキル'!$B$7:$B$2000=$A3)*
+(IFERROR(--LEFT('LC機能別スキル'!$M$7:$M$2000,1),-1)<3)*
+(IFERROR(--LEFT('LC機能別スキル'!$N$7:$N$2000,1),-1)<3)*
+(IFERROR(--LEFT('LC機能別スキル'!$O$7:$O$2000,1),-1)<3))
+
+=IFERROR(AA3/B3,0)
+=IF(AB3>=50%,"高",IF(AB3>0,"中","低"))
+=IF(AA3=0,"－",IF(COUNTIF(U3:W3,MAX(U3:W3))>1,"要調整",CHOOSE(MATCH(MAX(U3:W3),U3:W3,0),$C$1,$I$1,$O$1)))
+
