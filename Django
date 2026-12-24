@@ -1,11 +1,4 @@
-=LET(
-  major,'LC機能別スキル'!$B$7:$B$2000,
-  subcat,'LC機能別スキル'!$C$7:$C$2000,
-  func,'LC機能別スキル'!$E$7:$E$2000,
-  tag,'LC機能別スキル'!$F$7:$F$2000,
-  FILTER(
-    CHOOSE({1,2,3,4},major,IF(subcat="","",subcat),IF(func="","",func),IF(tag="","",tag)),
-    (major<>"")*IF($AG$1="",1,major=$AG$1),
-    "該当なし"
-  )
-)
+=IF($A3="","",TEXTJOIN(CHAR(10),TRUE,
+  IF('LC機能別スキル'!$B$7:$B$2000=$A3,
+    IF('LC機能別スキル'!$C$7:$C$2000="","－",'LC機能別スキル'!$C$7:$C$2000),
+    "")))
