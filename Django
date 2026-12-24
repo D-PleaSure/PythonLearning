@@ -1,41 +1,11 @@
-新建 Sheet「機能別習熟度集計」，设置下列列标题。
-列	标题
-A	機能分類1
-B	機能数
-C	A：レベル0
-D	A：レベル1
-E	A：レベル2
-F	B：レベル0
-G	B：レベル1
-H	B：レベル2
-I	C：レベル0
-J	C：レベル1
-K	C：レベル2
-
-=SORT(UNIQUE(FILTER('LC機能別スキル'!B7:B2000,'LC機能別スキル'!B7:B2000<>"")))
-=COUNTIF('LC機能別スキル'!$B$7:$B$2000,$A2)
-=COUNTIFS('LC機能別スキル'!$B$7:$B$2000,$A2,'LC機能別スキル'!$M$7:$M$2000,"0*")
-=COUNTIFS('LC機能別スキル'!$B$7:$B$2000,$A2,'LC機能別スキル'!$M$7:$M$2000,"1*")
-=COUNTIFS('LC機能別スキル'!$B$7:$B$2000,$A2,'LC機能別スキル'!$M$7:$M$2000,"2*")
-
-UVW
-=IFERROR(SUMPRODUCT(C3:H3,{0,1,2,3,4,5})/($B3*5),0)
-=IFERROR(SUMPRODUCT(I3:N3,{0,1,2,3,4,5})/($B3*5),0)
-=IFERROR(SUMPRODUCT(O3:T3,{0,1,2,3,4,5})/($B3*5),0)
-
-XYZ
-=IFERROR(SUM(F3:H3)/$B3,0)
-=IFERROR(SUM(L3:N3)/$B3,0)
-=IFERROR(SUM(R3:T3)/$B3,0)
-
-AA3
-=SUMPRODUCT(
-('LC機能別スキル'!$B$7:$B$2000=$A3)*
-(IFERROR(--LEFT('LC機能別スキル'!$M$7:$M$2000,1),-1)<3)*
-(IFERROR(--LEFT('LC機能別スキル'!$N$7:$N$2000,1),-1)<3)*
-(IFERROR(--LEFT('LC機能別スキル'!$O$7:$O$2000,1),-1)<3))
-
-=IFERROR(AA3/B3,0)
-=IF(AB3>=50%,"高",IF(AB3>0,"中","低"))
-=IF(AA3=0,"－",IF(COUNTIF(U3:W3,MAX(U3:W3))>1,"要調整",CHOOSE(MATCH(MAX(U3:W3),U3:W3,0),$C$1,$I$1,$O$1)))
-
+=LET(
+  major,'LC機能別スキル'!$B$7:$B$2000,
+  subcat,'LC機能別スキル'!$C$7:$C$2000,
+  func,'LC機能別スキル'!$E$7:$E$2000,
+  tag,'LC機能別スキル'!$F$7:$F$2000,
+  FILTER(
+    CHOOSE({1,2,3,4},major,IF(subcat="","",subcat),IF(func="","",func),IF(tag="","",tag)),
+    (major<>"")*IF($AG$1="",1,major=$AG$1),
+    "該当なし"
+  )
+)
