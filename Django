@@ -1,16 +1,15 @@
-=LET(
-  major,'LC機能別スキル'!$B$5:$B$2000,
-  minor,'LC機能別スキル'!$C$5:$C$2000,
-  func,'LC機能別スキル'!$E$5:$E$2000,
-  tag,'LC機能別スキル'!$F$5:$F$2000,
-  summary,'機能別習熟度集計'!$A$3:$A$2000,
-  rownum,SEQUENCE(ROWS(major)),
-  firstrow,MATCH(major,major,0)=rownum,
-  total,IF(firstrow,XLOOKUP(major,summary,'機能別習熟度集計'!$B$3:$B$2000,""),""),
-  gap,IF(firstrow,XLOOKUP(major,summary,'機能別習熟度集計'!$C$3:$C$2000,""),""),
-  rate,IF(firstrow,XLOOKUP(major,summary,'機能別習熟度集計'!$D$3:$D$2000,""),""),
-  detail,FILTER(CHOOSE({1,2,3,4,5,6,7},
-    major,total,gap,rate,IF(minor="","",minor),IF(func="","",func),IF(tag="","",tag)),
-    major<>""),
-  SORTBY(detail,INDEX(detail,0,1),1,FILTER(rownum,major<>""),1)
+=IF(COUNT(O3,W3,AE3)<3,"要確認",
+  LET(
+    lowest,MIN(O3,W3,AE3),
+    ties,(O3=lowest)+(W3=lowest)+(AE3=lowest),
+    IF(ties=3,"要調整",
+      IF(ties=2,
+        TEXTJOIN("・",TRUE,
+          IF(O3=lowest,LEFT($I$1,1),""),
+          IF(W3=lowest,LEFT($Q$1,1),""),
+          IF(AE3=lowest,LEFT($Y$1,1),"")),
+        IF(O3=lowest,$I$1,IF(W3=lowest,$Q$1,$Y$1))
+      )
+    )
+  )
 )
