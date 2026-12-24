@@ -1,12 +1,4 @@
-=LET(
-  major,'LC機能別スキル'!$B$7:$B$2000,
-  minor,'LC機能別スキル'!$C$7:$C$2000,
-  func,'LC機能別スキル'!$E$7:$E$2000,
-  tag,'LC機能別スキル'!$F$7:$F$2000,
-  keep,major<>"",
-  rownum,SEQUENCE(ROWS(major)),
-  total,IF(MATCH(major,major,0)=rownum,COUNTIF(major,major),""),
-  detail,FILTER(CHOOSE({1,2,3,4,5},
-    major,total,IF(minor="","",minor),IF(func="","",func),IF(tag="","",tag)),keep),
-  SORTBY(detail,INDEX(detail,0,1),1,FILTER(rownum,keep),1)
-)
+=IF(COUNT(L3,T3,AB3)<3,"要確認",
+  LET(lowest,MIN(L3,T3,AB3),
+    IF((L3=lowest)+(T3=lowest)+(AB3=lowest)>1,"要調整",
+      IF(L3=lowest,$F$1,IF(T3=lowest,$N$1,$V$1)))))
