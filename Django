@@ -383,3 +383,51 @@ $sql.Replace('__TABLE_LIST__', $tableArguments) |
 - 查询全部执行完后才会打印 TOTAL_TABLES。如果出现 ORA 错误，先查对应表或字段。
 
 这份核查只检查当前数据的删除边界。正式替换仍需核对新父记录、列映射和依赖顺序，并在事务内验证结果。
+
+
+### 4. 核对会清空旧 180 数据的表
+
+把 SQL Developer 的核查输出保存为 `D:\LC\local_database\audit_istr0180_result.txt`。然后在 PowerShell 执行。
+
+```powershell
+Set-Location -LiteralPath 'D:\LC\local_database'
+$audit = Get-Content -LiteralPath '.\audit_istr0180_result.txt'
+$summary = @($audit | Where-Object { $_ -match '^\s*TOTAL_TABLES=' })
+if ($summary.Count -ne 1) { throw 'Audit summary is missing or duplicated.' }
+if ($summary[0] -match 'ZERO_REPLACEMENT=(\d+)[\s,]+STAGE_OTHER=0[\s,]+FK_BOUNDARY=0\s*$') {
+    $expected = [int]$Matches[1]
+} else {
+    throw 'Audit reported a staging or foreign-key issue.'
+}
+$zeroTables = @(foreach ($line in $audit) {
+    if ($line -match '^\s*ZERO_REPLACEMENT\s+([A-Z][A-Z0-9_]*)\s+old_180=\d+\s*$') {
+        $Matches[1]
+    }
+})
+if ($zeroTables.Count -ne $expected -or @($zeroTables | Sort-Object -Unique).Count -ne $expected) {
+    throw 'The audit output is incomplete or contains duplicate table names.'
+}
+
+$logDir = '/opt/oracle/oradata/dpump'
+$logs = @(docker exec oracle21c-xe-sjis-db-1 cat "$logDir/stage_istr0180_new.log" "$logDir/stage_istr0180_retry3.log" "$logDir/stage_istr0180_retry2.log")
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the import logs.' }
+
+$rowsByTable = @{}
+foreach ($line in $logs) {
+    if ($line -match '\bimported\s+"LCSSTAGE180"\."([A-Z][A-Z0-9_]*)".*?\s([\d,]+)\s+rows?\s*$') {
+        $tableName = $Matches[1]
+        $rowsByTable[$tableName] += [long]($Matches[2] -replace ',', '')
+    }
+}
+$unconfirmed = @(foreach ($tableName in $zeroTables) {
+    if (-not $rowsByTable.ContainsKey($tableName)) {
+        "NO_IMPORT_ENTRY $tableName"
+    } elseif ($rowsByTable[$tableName] -ne 0) {
+        "LOG_HAS_ROWS $tableName rows=$($rowsByTable[$tableName])"
+    }
+})
+$unconfirmed
+"ZERO_TABLES=$expected CONFIRMED_ZERO=$($expected - $unconfirmed.Count) UNCONFIRMED=$($unconfirmed.Count)"
+```
+
+本次预期 `ZERO_TABLES=35 CONFIRMED_ZERO=35 UNCONFIRMED=0`。如果出现 `NO_IMPORT_ENTRY` 或 `LOG_HAS_ROWS`，核对相应表和日志。即使全部核查通过，也要确认这份 DMP 是计划用于替换的完整 180 快照，并确认备份已成功。
