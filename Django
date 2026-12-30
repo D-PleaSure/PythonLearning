@@ -442,3 +442,264 @@ $unconfirmed
 ```
 
 本次预期 `ZERO_TABLES=35 CONFIRMED_ZERO=35 UNCONFIRMED=0`。如果出现 `NO_IMPORT_ENTRY` 或 `LOG_HAS_ROWS`，核对相应表和日志。即使全部核查通过，也要确认这份 DMP 是计划用于替换的完整 180 快照，并确认备份已成功。
+
+
+## 替换 180 数据的试运行和正式事务
+
+先确认备份已完成、35 张表的 0 行核查通过，并确认新 DMP 是完整 180 快照。暂停连接本地库的应用和导入任务。
+
+### 一次性执行的 PowerShell 生成命令
+
+这段只生成两个 SQL 文件。完成后停在 PowerShell 提示符。
+
+```powershell
+Set-Location -LiteralPath 'D:\LC\local_database'
+$tables = @(Get-Content -LiteralPath '.\corp_individual_table.lst' |
+    ForEach-Object { $_.Trim().ToUpperInvariant() } |
+    Where-Object { $_ } | Sort-Object -Unique)
+$audit = Get-Content -LiteralPath '.\audit_istr0180_result.txt'
+$summary = @($audit | Where-Object { $_ -match '^\s*TOTAL_TABLES=' })
+if ($summary.Count -ne 1) { throw 'Expected one audit summary.' }
+if ($summary[0] -match 'TOTAL_TABLES=(\d+)[\s,]+ZERO_REPLACEMENT=(\d+)[\s,]+STAGE_OTHER=0[\s,]+FK_BOUNDARY=0\s*$') {
+    $expectedTables = [int]$Matches[1]
+    $expectedZero = [int]$Matches[2]
+} else { throw 'The previous audit has unresolved issues.' }
+
+$zero = @(foreach ($line in $audit) {
+    if ($line -match '^\s*ZERO_REPLACEMENT\s+([A-Z][A-Z0-9_]*)\s+old_180=\d+\s*$') { $Matches[1] }
+})
+if ($tables.Count -eq 0 -or $tables.Count -ne $expectedTables -or
+    $zero.Count -ne $expectedZero -or @($zero | Sort-Object -Unique).Count -ne $expectedZero -or
+    @($tables | Where-Object { $_ -cnotmatch '^[A-Z][A-Z0-9_]{0,127}$' }).Count -ne 0 -or
+    @($zero | Where-Object { $_ -notin $tables }).Count -ne 0) {
+    throw 'The company table list and audit do not match.'
+}
+$scopeSql = ($tables | ForEach-Object { "'$_'" }) -join ', '
+$zeroSql = ($zero | ForEach-Object { "'$_'" }) -join ', '
+$sql = @'
+SET SERVEROUTPUT ON SIZE UNLIMITED
+SET AUTOCOMMIT OFF
+
+DECLARE
+    c_apply CONSTANT BOOLEAN := __APPLY__;
+    c_corp CONSTANT VARCHAR2(8) := 'ISTR0180';
+    v_scope SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST(__SCOPE__);
+    v_zero SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST(__ZERO__);
+    v_order SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST();
+    TYPE counts IS TABLE OF NUMBER INDEX BY VARCHAR2(128);
+    v_expected counts;
+    v_keep counts;
+    v_name VARCHAR2(128);
+    v_columns VARCHAR2(32767);
+    v_join VARCHAR2(32767);
+    v_where VARCHAR2(32767);
+    v_count NUMBER;
+    v_old NUMBER;
+    v_approved NUMBER;
+    v_deleted NUMBER := 0;
+    v_inserted NUMBER := 0;
+
+    FUNCTION q(p_name VARCHAR2) RETURN VARCHAR2 IS
+    BEGIN
+        RETURN DBMS_ASSERT.ENQUOTE_NAME(p_name, FALSE);
+    END;
+
+    FUNCTION row_count(p_owner VARCHAR2, p_table VARCHAR2, p_keep BOOLEAN)
+    RETURN NUMBER IS
+        l_where VARCHAR2(100);
+        l_count NUMBER;
+    BEGIN
+        IF p_keep THEN
+            l_where := ' WHERE CORP_CODE <> :corp OR CORP_CODE IS NULL';
+        ELSE
+            l_where := ' WHERE CORP_CODE = :corp';
+        END IF;
+        EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM ' || q(p_owner) || '.' ||
+            q(p_table) || l_where INTO l_count USING c_corp;
+        RETURN l_count;
+    END;
+BEGIN
+    SAVEPOINT before_company180;
+    IF USER <> 'SYSTEM' OR SYS_CONTEXT('USERENV', 'CON_NAME') <> 'XEPDB1' THEN
+        RAISE_APPLICATION_ERROR(-20001, 'Use local SYSTEM / XEPDB1.');
+    END IF;
+
+    FOR t IN (
+        SELECT owner, table_name FROM (
+            SELECT 'LCSLOCAL' AS owner, column_value AS table_name FROM TABLE(v_scope)
+            UNION
+            SELECT 'LCSSTAGE180', column_value FROM TABLE(v_scope)
+            UNION
+            SELECT c.owner, c.table_name
+            FROM dba_constraints c
+            JOIN dba_constraints p ON p.owner = c.r_owner
+                AND p.constraint_name = c.r_constraint_name
+            WHERE c.constraint_type = 'R' AND c.status = 'ENABLED'
+              AND p.owner = 'LCSLOCAL'
+              AND p.table_name IN (SELECT column_value FROM TABLE(v_scope))
+        ) ORDER BY owner, table_name
+    ) LOOP
+        EXECUTE IMMEDIATE 'LOCK TABLE ' || q(t.owner) || '.' || q(t.table_name)
+            || ' IN EXCLUSIVE MODE NOWAIT';
+    END LOOP;
+
+    SELECT COUNT(*) INTO v_count FROM dba_triggers
+    WHERE table_owner = 'LCSLOCAL' AND status = 'ENABLED'
+      AND table_name IN (SELECT column_value FROM TABLE(v_scope));
+    IF v_count > 0 THEN
+        FOR t IN (
+            SELECT table_name, trigger_name FROM dba_triggers
+            WHERE table_owner = 'LCSLOCAL' AND status = 'ENABLED'
+              AND table_name IN (SELECT column_value FROM TABLE(v_scope))
+            ORDER BY table_name, trigger_name
+        ) LOOP
+            DBMS_OUTPUT.PUT_LINE('REVIEW_TRIGGER ' || t.table_name || ' ' || t.trigger_name);
+        END LOOP;
+        RAISE_APPLICATION_ERROR(-20002, 'Review enabled triggers before loading.');
+    END IF;
+
+    FOR i IN 1 .. v_scope.COUNT LOOP
+        v_name := v_scope(i);
+        v_old := row_count('LCSLOCAL', v_name, FALSE);
+        v_keep(v_name) := row_count('LCSLOCAL', v_name, TRUE);
+        v_expected(v_name) := row_count('LCSSTAGE180', v_name, FALSE);
+        IF row_count('LCSSTAGE180', v_name, TRUE) <> 0 THEN
+            RAISE_APPLICATION_ERROR(-20003, 'Unexpected staged company rows: ' || v_name);
+        END IF;
+        SELECT COUNT(*) INTO v_approved FROM TABLE(v_zero)
+        WHERE column_value = v_name;
+        IF (v_old > 0 AND v_expected(v_name) = 0 AND v_approved = 0)
+           OR (v_approved = 1 AND (v_old = 0 OR v_expected(v_name) <> 0)) THEN
+            RAISE_APPLICATION_ERROR(-20004, 'Zero-replacement scope changed: ' || v_name);
+        END IF;
+    END LOOP;
+
+    FOR fk IN (
+        SELECT c.owner AS child_owner, c.table_name AS child_table,
+               c.constraint_name AS fk_name, p.table_name AS parent_table,
+               p.constraint_name AS pk_name,
+               CASE WHEN c.owner = 'LCSLOCAL' AND c.table_name IN
+                   (SELECT column_value FROM TABLE(v_scope))
+                   THEN 1 ELSE 0 END AS child_in_scope
+        FROM dba_constraints c
+        JOIN dba_constraints p ON p.owner = c.r_owner
+            AND p.constraint_name = c.r_constraint_name
+        WHERE c.constraint_type = 'R' AND c.status = 'ENABLED'
+          AND p.owner = 'LCSLOCAL'
+          AND p.table_name IN (SELECT column_value FROM TABLE(v_scope))
+    ) LOOP
+        v_join := NULL;
+        FOR col IN (
+            SELECT a.column_name AS child_column, b.column_name AS parent_column
+            FROM dba_cons_columns a
+            JOIN dba_cons_columns b ON b.position = a.position
+            WHERE a.owner = fk.child_owner AND a.constraint_name = fk.fk_name
+              AND b.owner = 'LCSLOCAL' AND b.constraint_name = fk.pk_name
+            ORDER BY a.position
+        ) LOOP
+            IF v_join IS NOT NULL THEN v_join := v_join || ' AND '; END IF;
+            v_join := v_join || 'c.' || q(col.child_column) || '=p.' || q(col.parent_column);
+        END LOOP;
+        IF v_join IS NULL THEN
+            RAISE_APPLICATION_ERROR(-20005, 'Missing FK columns: ' || fk.fk_name);
+        END IF;
+        v_where := ' WHERE p.CORP_CODE = :corp';
+        IF fk.child_in_scope = 1 THEN
+            v_where := v_where || ' AND (c.CORP_CODE <> :child_corp OR c.CORP_CODE IS NULL)';
+        END IF;
+        v_join := 'SELECT COUNT(*) FROM ' || q(fk.child_owner) || '.' || q(fk.child_table)
+            || ' c JOIN LCSLOCAL.' || q(fk.parent_table) || ' p ON ' || v_join || v_where;
+        IF fk.child_in_scope = 1 THEN
+            EXECUTE IMMEDIATE v_join INTO v_count USING c_corp, c_corp;
+        ELSE
+            EXECUTE IMMEDIATE v_join INTO v_count USING c_corp;
+        END IF;
+        IF v_count > 0 THEN
+            RAISE_APPLICATION_ERROR(-20006, 'FK boundary: ' || fk.fk_name || ' ' || fk.child_table);
+        END IF;
+    END LOOP;
+
+    FOR i IN 1 .. v_scope.COUNT LOOP
+        SELECT MIN(s.column_value) INTO v_name FROM TABLE(v_scope) s
+        WHERE s.column_value NOT IN (SELECT column_value FROM TABLE(v_order))
+          AND NOT EXISTS (
+              SELECT 1 FROM dba_constraints c
+              JOIN dba_constraints p ON p.owner = c.r_owner
+                  AND p.constraint_name = c.r_constraint_name
+              WHERE c.owner = 'LCSLOCAL' AND c.table_name = s.column_value
+                AND c.constraint_type = 'R' AND c.status = 'ENABLED'
+                AND p.owner = 'LCSLOCAL' AND p.table_name <> s.column_value
+                AND p.table_name IN (SELECT column_value FROM TABLE(v_scope))
+                AND p.table_name NOT IN (SELECT column_value FROM TABLE(v_order))
+          );
+        IF v_name IS NULL THEN
+            RAISE_APPLICATION_ERROR(-20007, 'Foreign-key cycle in the selected tables.');
+        END IF;
+        v_order.EXTEND;
+        v_order(v_order.COUNT) := v_name;
+    END LOOP;
+
+    FOR i IN REVERSE 1 .. v_order.COUNT LOOP
+        v_name := v_order(i);
+        EXECUTE IMMEDIATE 'DELETE FROM LCSLOCAL.' || q(v_name) || ' WHERE CORP_CODE = :corp'
+            USING c_corp;
+        v_deleted := v_deleted + SQL%ROWCOUNT;
+    END LOOP;
+
+    FOR i IN 1 .. v_order.COUNT LOOP
+        v_name := v_order(i);
+        v_columns := NULL;
+        FOR col IN (
+            SELECT column_name FROM dba_tab_cols
+            WHERE owner = 'LCSLOCAL' AND table_name = v_name
+              AND hidden_column = 'NO' AND virtual_column = 'NO'
+            ORDER BY column_id
+        ) LOOP
+            IF v_columns IS NOT NULL THEN v_columns := v_columns || ', '; END IF;
+            v_columns := v_columns || q(col.column_name);
+        END LOOP;
+        EXECUTE IMMEDIATE 'INSERT INTO LCSLOCAL.' || q(v_name) || ' (' || v_columns
+            || ') SELECT ' || v_columns || ' FROM LCSSTAGE180.' || q(v_name)
+            || ' WHERE CORP_CODE = :corp' USING c_corp;
+        v_inserted := v_inserted + SQL%ROWCOUNT;
+    END LOOP;
+
+    FOR i IN 1 .. v_scope.COUNT LOOP
+        v_name := v_scope(i);
+        IF row_count('LCSLOCAL', v_name, FALSE) <> v_expected(v_name) THEN
+            RAISE_APPLICATION_ERROR(-20008, '180 count mismatch: ' || v_name);
+        END IF;
+        IF row_count('LCSLOCAL', v_name, TRUE) <> v_keep(v_name) THEN
+            RAISE_APPLICATION_ERROR(-20009, 'Non-180 count mismatch: ' || v_name);
+        END IF;
+    END LOOP;
+
+    DBMS_OUTPUT.PUT_LINE('TABLES=' || v_scope.COUNT || ' DELETED=' || v_deleted
+        || ' INSERTED=' || v_inserted || ' VERIFIED=YES');
+    IF c_apply THEN
+        DBMS_OUTPUT.PUT_LINE('APPLY_PENDING: review before COMMIT or ROLLBACK in this worksheet.');
+    ELSE
+        ROLLBACK TO before_company180;
+        DBMS_OUTPUT.PUT_LINE('DRY_RUN_OK: rolled back.');
+    END IF;
+EXCEPTION
+    WHEN OTHERS THEN
+        ROLLBACK TO before_company180;
+        RAISE;
+END;
+/
+'@
+$base = $sql.Replace('__SCOPE__', $scopeSql).Replace('__ZERO__', $zeroSql)
+$base.Replace('__APPLY__', 'FALSE') | Set-Content -LiteralPath '.\dry_run_istr0180.sql' -Encoding Ascii
+$base.Replace('__APPLY__', 'TRUE') | Set-Content -LiteralPath '.\apply_istr0180.sql' -Encoding Ascii
+```
+
+### 单独执行试运行
+
+在本地 SQL Developer 用 lc_local_sys（SYSTEM，11522 / XEPDB1）新开工作表，关闭自动提交。打开 dry_run_istr0180.sql，按 F5 一次。这个脚本会在事务里试做 180 替换，并在成功或抛错时回滚。出现 `DRY_RUN_OK: rolled back.` 后停下来。出现 ORA 错误或 REVIEW_TRIGGER 时，保留报错供核对。
+
+### 单独执行正式替换
+
+仅在试运行成功、备份和范围都确认后，打开 apply_istr0180.sql，按 F5 一次。看到 `APPLY_PENDING` 后停下来，保留同一个工作表连接。脚本已验证各表 180 行数与临时 Schema 一致，非 180 行数保持一致。可在同一工作表抽查 180 和 999。
+
+确认结果后，在同一个工作表单独执行 `COMMIT;`。如需放弃这次替换，单独执行 `ROLLBACK;`。二选一。
