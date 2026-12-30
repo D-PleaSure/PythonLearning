@@ -15,6 +15,5 @@
 )
 
 
-pwd
-grep -inE -C 3 -- 'table_list|query[[:space:]]*=|expdp|corp.?code' \
-  ../common/shell/expdat.sh ../common/shell/t_expdat.sh
+find .. -maxdepth 5 -type f -name 'expparams.pl' -print
+grep -anE -C 3 -- 'corpTable|table_list\.tmp' ../common/shell/t_expdat.sh
