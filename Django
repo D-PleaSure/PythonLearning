@@ -242,6 +242,11 @@ expdp 'SYSTEM@"localhost:1521/XEPDB1"' \
   SCHEMAS=LCSLOCAL \
   DUMPFILE="$backup.dmp" \
   LOGFILE="$backup.log"
+```
+
+只粘贴并执行上面这一段。看到 `Password:` 后手动输入本地 SYSTEM 密码。如果已经进入 `Username:` 重试提示，按 Ctrl+C 退出，回到 Bash 后重新执行。等备份结束、返回 Bash 提示符后，再执行下面的检查命令。
+
+```bash
 grep -nE 'ORA-|successfully completed|completed with' "/opt/oracle/oradata/dpump/$backup.log"
 ls -lh "/opt/oracle/oradata/dpump/$backup.dmp"
 ```
