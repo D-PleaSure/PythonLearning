@@ -16,5 +16,5 @@
 
 
 pwd
-find . -maxdepth 4 -type f -name 'table_list*' -print
-grep -rIl --include='*.sh' -- 'table_list' ..
+grep -inE -C 3 -- 'table_list|query[[:space:]]*=|expdp|corp.?code' \
+  ../common/shell/expdat.sh ../common/shell/t_expdat.sh
