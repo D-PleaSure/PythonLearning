@@ -88,7 +88,7 @@ docker compose -f compose.xe.sjis.yaml exec db bash
 在容器 bash 中执行，按提示输入本地 SYSTEM 密码：
 
 ```bash
-impdp 'SYSTEM@//localhost:1521/XEPDB1' \
+impdp 'SYSTEM@"localhost:1521/XEPDB1"' \
   DIRECTORY=LOCAL_DUMP_DIR \
   DUMPFILE=expdat_ISTR0180_new.dmp \
   LOGFILE=stage_istr0180_new.log \
