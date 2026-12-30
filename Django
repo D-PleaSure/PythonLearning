@@ -227,3 +227,154 @@ grep -nE 'ORA-|imported|successfully completed|completed with' /opt/oracle/orada
 ```
 
 预期日志列出这三张表并显示 `successfully completed`。若仍有 `ORA-02291`，核对具体父键。`TB_ACCESS_LEVEL_NEW` 和 `TB_CA_DTL` 的父表需另行确认。
+
+
+## 正式替换前备份和本地核查
+
+### 1. 备份现有 LCSLOCAL
+
+在当前 Oracle XE 容器的 Bash 执行，按提示输入本地 SYSTEM 密码。备份包含现有的 180、999 和这个 Schema 的其他数据。
+
+```bash
+backup="lcs_local_before_180_$(date +%Y%m%d_%H%M%S)"
+expdp 'SYSTEM@"localhost:1521/XEPDB1"' \
+  DIRECTORY=LOCAL_DUMP_DIR \
+  SCHEMAS=LCSLOCAL \
+  DUMPFILE="$backup.dmp" \
+  LOGFILE="$backup.log"
+grep -nE 'ORA-|successfully completed|completed with' "/opt/oracle/oradata/dpump/$backup.log"
+ls -lh "/opt/oracle/oradata/dpump/$backup.dmp"
+```
+
+预期显示 successfully completed，且备份文件存在、大小大于 0。
+
+### 2. 用现有会社清单生成只读核查 SQL
+
+回到 PowerShell，在 D:\LC\local_database 执行。此步骤只读取 .lst 并生成 SQL 文件。
+
+```powershell
+Set-Location -LiteralPath 'D:\LC\local_database'
+$tables = @(Get-Content -LiteralPath '.\corp_individual_table.lst' |
+    ForEach-Object { $_.Trim().ToUpperInvariant() } |
+    Where-Object { $_ } |
+    Sort-Object -Unique)
+if ($tables.Count -eq 0 -or @($tables | Where-Object {
+    $_ -cnotmatch '^[A-Z][A-Z0-9_]{0,127}$'
+}).Count -gt 0) {
+    throw 'Company table list is empty or contains an invalid table name.'
+}
+$tableArguments = ($tables | ForEach-Object { "'$_'" }) -join ",`r`n"
+$sql = @'
+SET SERVEROUTPUT ON SIZE UNLIMITED
+
+DECLARE
+    v_scope SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST(
+        __TABLE_LIST__
+    );
+    v_old NUMBER;
+    v_new NUMBER;
+    v_other NUMBER;
+    v_emptied NUMBER := 0;
+    v_stage_mixed NUMBER := 0;
+    v_fk_blocks NUMBER := 0;
+    v_count NUMBER;
+    v_join VARCHAR2(32767);
+    v_predicate VARCHAR2(32767);
+
+    FUNCTION q(p_name VARCHAR2) RETURN VARCHAR2 IS
+    BEGIN
+        RETURN DBMS_ASSERT.ENQUOTE_NAME(p_name, FALSE);
+    END;
+BEGIN
+    FOR i IN 1 .. v_scope.COUNT LOOP
+        EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM LCSLOCAL.' || q(v_scope(i))
+            || ' WHERE CORP_CODE = :corp' INTO v_old USING 'ISTR0180';
+        EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM LCSSTAGE180.' || q(v_scope(i))
+            || ' WHERE CORP_CODE = :corp' INTO v_new USING 'ISTR0180';
+        EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM LCSSTAGE180.' || q(v_scope(i))
+            || ' WHERE CORP_CODE <> :corp OR CORP_CODE IS NULL'
+            INTO v_other USING 'ISTR0180';
+        IF v_old > 0 AND v_new = 0 THEN
+            v_emptied := v_emptied + 1;
+            DBMS_OUTPUT.PUT_LINE('ZERO_REPLACEMENT ' || v_scope(i) || ' old_180=' || v_old);
+        END IF;
+        IF v_other > 0 THEN
+            v_stage_mixed := v_stage_mixed + 1;
+            DBMS_OUTPUT.PUT_LINE('STAGE_OTHER ' || v_scope(i) || ' rows=' || v_other);
+        END IF;
+    END LOOP;
+
+    FOR fk IN (
+        SELECT c.owner AS child_owner, c.table_name AS child_table,
+               c.constraint_name AS fk_name, c.delete_rule,
+               p.owner AS parent_owner, p.table_name AS parent_table,
+               p.constraint_name AS pk_name,
+               CASE WHEN c.owner = 'LCSLOCAL' AND c.table_name IN
+                   (SELECT column_value FROM TABLE(v_scope))
+                   THEN 1 ELSE 0 END AS child_in_scope
+        FROM dba_constraints c
+        JOIN dba_constraints p
+          ON p.owner = c.r_owner AND p.constraint_name = c.r_constraint_name
+        WHERE c.constraint_type = 'R' AND c.status = 'ENABLED'
+          AND p.owner = 'LCSLOCAL'
+          AND p.table_name IN (SELECT column_value FROM TABLE(v_scope))
+        ORDER BY p.table_name, c.owner, c.table_name, c.constraint_name
+    ) LOOP
+        v_join := NULL;
+        FOR col IN (
+            SELECT a.column_name AS child_column, b.column_name AS parent_column
+            FROM dba_cons_columns a
+            JOIN dba_cons_columns b ON b.position = a.position
+            WHERE a.owner = fk.child_owner AND a.constraint_name = fk.fk_name
+              AND b.owner = fk.parent_owner AND b.constraint_name = fk.pk_name
+            ORDER BY a.position
+        ) LOOP
+            IF v_join IS NOT NULL THEN
+                v_join := v_join || ' AND ';
+            END IF;
+            v_join := v_join || 'c.' || q(col.child_column) || ' = p.' || q(col.parent_column);
+        END LOOP;
+        IF v_join IS NULL THEN
+            RAISE_APPLICATION_ERROR(-20001, 'Missing columns for ' || fk.fk_name);
+        END IF;
+        v_predicate := ' WHERE p.CORP_CODE = :corp';
+        IF fk.child_in_scope = 1 THEN
+            v_predicate := v_predicate || ' AND (c.CORP_CODE <> :child_corp OR c.CORP_CODE IS NULL)';
+            EXECUTE IMMEDIATE
+                'SELECT COUNT(*) FROM ' || q(fk.child_owner) || '.' || q(fk.child_table) || ' c JOIN '
+                || q(fk.parent_owner) || '.' || q(fk.parent_table) || ' p ON ' || v_join || v_predicate
+                INTO v_count USING 'ISTR0180', 'ISTR0180';
+        ELSE
+            EXECUTE IMMEDIATE
+                'SELECT COUNT(*) FROM ' || q(fk.child_owner) || '.' || q(fk.child_table) || ' c JOIN '
+                || q(fk.parent_owner) || '.' || q(fk.parent_table) || ' p ON ' || v_join || v_predicate
+                INTO v_count USING 'ISTR0180';
+        END IF;
+        IF v_count > 0 THEN
+            v_fk_blocks := v_fk_blocks + 1;
+            DBMS_OUTPUT.PUT_LINE('FK_BOUNDARY ' || fk.fk_name || ' ' || fk.delete_rule
+                || ' parent=' || fk.parent_table || ' child=' || fk.child_owner || '.' || fk.child_table
+                || ' child_in_scope=' || fk.child_in_scope || ' rows=' || v_count);
+        END IF;
+    END LOOP;
+
+    DBMS_OUTPUT.PUT_LINE('TOTAL_TABLES=' || v_scope.COUNT || ' ZERO_REPLACEMENT=' || v_emptied
+        || ' STAGE_OTHER=' || v_stage_mixed || ' FK_BOUNDARY=' || v_fk_blocks);
+END;
+/
+'@
+$sql.Replace('__TABLE_LIST__', $tableArguments) |
+    Set-Content -LiteralPath '.\audit_istr0180.sql' -Encoding Ascii
+```
+
+### 3. 在 SQL Developer 看核查结果
+
+用本地 lc_local_sys（SYSTEM，11522 / XEPDB1）打开 audit_istr0180.sql，按 F5。只看脚本输出即可，不用导出 CSV。
+
+- TOTAL_TABLES 应和预览的表数一致，本次是 136。
+- ZERO_REPLACEMENT 列出旧 180 有数据、新 180 为 0 的表。逐张对照原导入日志及补导日志，确认它确实在本次快照范围内，并成功导入了 0 行。
+- STAGE_OTHER 应为 0。大于 0 表示临时表混入了其他会社或空会社代码。
+- FK_BOUNDARY 应为 0。大于 0 时，输出会列出引用待删除 180 父记录的清单外子表、其他会社或空会社代码的匹配数。出现该结果时先停在核查阶段。
+- 查询全部执行完后才会打印 TOTAL_TABLES。如果出现 ORA 错误，先查对应表或字段。
+
+这份核查只检查当前数据的删除边界。正式替换仍需核对新父记录、列映射和依赖顺序，并在事务内验证结果。
