@@ -157,3 +157,47 @@ ORDER BY parent_owner, parent_table, child_owner, child_table;
 ```
 
 预期每行是一组父子表关系。保留外键结果、行数预览和导入日志，再据此确定正式替换顺序，检查 CASCADE、SET NULL 和清单外的依赖。正式操作前备份 LCSLOCAL，只替换清单内 CORP_CODE = 'ISTR0180' 的行，提交前核对 180 和 999。
+
+
+## 删除字符集不符的旧 Oracle XE 库
+
+旧库使用 Compose 项目 oracle21c-xe-local 和端口 11521。当前库使用 oracle21c-xe-sjis 和端口 11522。执行删除前以项目名确认对象，因为 19c 配置也曾使用 11521。
+
+### 1. 确认容器和旧数据卷
+
+```powershell
+Set-Location -LiteralPath 'D:\LC\local_database'
+docker ps -a --filter 'label=com.docker.compose.project=oracle21c-xe-local'
+docker volume ls --filter 'label=com.docker.compose.project=oracle21c-xe-local'
+docker ps --filter 'label=com.docker.compose.project=oracle21c-xe-sjis'
+```
+
+预期结果：旧容器为 oracle21c-xe-local-db-1，旧卷为 oracle21c-xe-local_oradata。当前容器为 oracle21c-xe-sjis-db-1，端口显示 11522。若对象与预期不符，先确认再删除。
+
+### 2. 移除旧库
+
+在同一个 PowerShell 窗口为 Compose 设置 ORACLE_PWD（当前窗口已设置时可跳过）：
+
+```powershell
+$env:ORACLE_PWD = [System.Net.NetworkCredential]::new(
+    '', (Read-Host '本地 Oracle SYSTEM 密码' -AsSecureString)
+).Password
+```
+
+确认旧库数据和旧卷内的 DMP 都无需保留后，执行：
+
+```powershell
+docker compose -p oracle21c-xe-local -f compose.xe.yaml down --volumes
+```
+
+--volumes 会永久删除旧数据卷。如果只想移除旧容器并保留旧数据，从命令中去掉 --volumes。
+
+### 3. 验证结果
+
+```powershell
+docker ps -a --filter 'label=com.docker.compose.project=oracle21c-xe-local'
+docker volume ls --filter 'label=com.docker.compose.project=oracle21c-xe-local'
+docker ps --filter 'label=com.docker.compose.project=oracle21c-xe-sjis'
+```
+
+预期结果：用了 --volumes 时，前两条只剩表头，第三条仍显示当前库在 11522 端口运行。
