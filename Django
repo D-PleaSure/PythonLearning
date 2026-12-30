@@ -409,8 +409,19 @@ if ($zeroTables.Count -ne $expected -or @($zeroTables | Sort-Object -Unique).Cou
 }
 
 $logDir = '/opt/oracle/oradata/dpump'
-$logs = @(docker exec oracle21c-xe-sjis-db-1 cat "$logDir/stage_istr0180_new.log" "$logDir/stage_istr0180_retry3.log" "$logDir/stage_istr0180_retry2.log")
-if ($LASTEXITCODE -ne 0) { throw 'Could not read the import logs.' }
+$container = 'oracle21c-xe-sjis-db-1'
+$logs = @(docker exec $container cat "$logDir/stage_istr0180_new.log")
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the original import log.' }
+foreach ($retryName in @('stage_istr0180_retry3.log', 'stage_istr0180_retry2.log')) {
+    docker exec $container test -f "$logDir/$retryName"
+    if ($LASTEXITCODE -eq 0) {
+        $retryLog = @(docker exec $container cat "$logDir/$retryName")
+        if ($LASTEXITCODE -ne 0) { throw "Could not read $retryName." }
+        $logs += $retryLog
+    } else {
+        Write-Host "Optional retry log not found: $retryName"
+    }
+}
 
 $rowsByTable = @{}
 foreach ($line in $logs) {
