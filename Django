@@ -16,5 +16,5 @@
 
 
 pwd
-find /opt/home/oracle/tool/f_o2o/VER26 -maxdepth 4 -type f -name table_list -print
-grep -RIl --include='*.sh' 'table_list' /opt/home/oracle/tool/f_o2o/VER26
+find . -maxdepth 4 -type f -name 'table_list*' -print
+grep -rIl --include='*.sh' -- 'table_list' ..
