@@ -161,62 +161,37 @@ ORDER BY parent_owner, parent_table, child_owner, child_table;
 预期每行是一组父子表关系。保留外键结果、行数预览和导入日志，再据此确定正式替换顺序，检查 CASCADE、SET NULL 和清单外的依赖。正式操作前备份 LCSLOCAL，只替换清单内 CORP_CODE = 'ISTR0180' 的行，提交前核对 180 和 999。
 
 
-## 删除字符集不符的旧 Oracle XE 库
+## 排查临时 Schema 导入时的 ORA-02291
 
-旧库使用 Compose 项目 oracle21c-xe-local 和端口 11521。当前库使用 oracle21c-xe-sjis 和端口 11522。执行删除前以项目名确认对象，因为 19c 配置也曾使用 11521。
+用 SQL Developer 的 lc_local_sys（SYSTEM，11522 / XEPDB1）执行以下只读查询。它列出本次导入日志中 5 条外键对应的父表和列。
 
-### 1. 确认容器和旧数据卷
-
-```powershell
-Set-Location -LiteralPath 'D:\LC\local_database'
-docker ps -a --filter 'label=com.docker.compose.project=oracle21c-xe-local'
-docker volume ls --filter 'label=com.docker.compose.project=oracle21c-xe-local'
-docker ps --filter 'label=com.docker.compose.project=oracle21c-xe-sjis'
+```sql
+SELECT fk.table_name      AS child_table,
+       fk.constraint_name AS foreign_key,
+       fc.column_name     AS child_column,
+       pk.owner           AS parent_owner,
+       pk.table_name      AS parent_table,
+       pc.column_name     AS parent_column
+FROM dba_constraints fk
+JOIN dba_constraints pk
+  ON pk.owner = fk.r_owner
+ AND pk.constraint_name = fk.r_constraint_name
+JOIN dba_cons_columns fc
+  ON fc.owner = fk.owner
+ AND fc.constraint_name = fk.constraint_name
+JOIN dba_cons_columns pc
+  ON pc.owner = pk.owner
+ AND pc.constraint_name = pk.constraint_name
+ AND pc.position = fc.position
+WHERE fk.owner = 'LCSSTAGE180'
+  AND fk.constraint_type = 'R'
+  AND fk.constraint_name IN (
+    'SYS_C0029031', 'SYS_C0029063', 'SYS_C0029064',
+    'SYS_C0029040', 'SYS_C0029033'
+  )
+ORDER BY fk.table_name, fk.constraint_name, fc.position;
 ```
 
-预期结果：旧容器为 oracle21c-xe-local-db-1，旧卷为 oracle21c-xe-local_oradata。当前容器为 oracle21c-xe-sjis-db-1，端口显示 11522。若对象与预期不符，先确认再删除。
+预期结果：显示失败外键关联的子表、父表及对应列。复合外键按列返回多行。重建临时 Schema 后，系统生成的约束名可能变化，请以最新导入日志为准。
 
-### 2. 移除旧库
-
-在同一个 PowerShell 窗口为 Compose 设置 ORACLE_PWD（当前窗口已设置时可跳过）：
-
-```powershell
-$env:ORACLE_PWD = [System.Net.NetworkCredential]::new(
-    '', (Read-Host '本地 Oracle SYSTEM 密码' -AsSecureString)
-).Password
-```
-
-确认旧库数据和旧卷内的 DMP 都无需保留后，执行：
-
-```powershell
-docker compose -p oracle21c-xe-local -f compose.xe.yaml down --volumes
-```
-
---volumes 会永久删除旧数据卷。如果只想移除旧容器并保留旧数据，从命令中去掉 --volumes。
-
-### 如果本地没有 compose.xe.yaml
-
-可以按名称移除已停止的旧容器，再单独删除旧卷。这种方式无需设置 ORACLE_PWD。
-
-```powershell
-docker inspect oracle21c-xe-local-db-1 --format '{{range .Mounts}}{{println .Name .Destination}}{{end}}'
-```
-
-预期显示 `oracle21c-xe-local_oradata /opt/oracle/oradata`。确认旧库数据和卷内的 DMP 无需保留后，逐条执行：
-
-```powershell
-docker rm oracle21c-xe-local-db-1
-docker volume rm oracle21c-xe-local_oradata
-```
-
-第一条应返回旧容器名。成功后再执行第二条，预期返回旧卷名。第二条会永久删除该卷。最后按下方步骤验证当前库。
-
-### 3. 验证结果
-
-```powershell
-docker ps -a --filter 'label=com.docker.compose.project=oracle21c-xe-local'
-docker volume ls --filter 'label=com.docker.compose.project=oracle21c-xe-local'
-docker ps --filter 'label=com.docker.compose.project=oracle21c-xe-sjis'
-```
-
-预期结果：用了 --volumes 时，前两条只剩表头，第三条仍显示当前库在 11522 端口运行。
+对照父表的导入日志与实际父键。确认父记录已在临时库、失败子表没有重复数据后，只补导失败的子表。需要共通主数据时，先核实依赖和来源。
