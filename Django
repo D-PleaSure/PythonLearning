@@ -195,3 +195,35 @@ ORDER BY fk.table_name, fk.constraint_name, fc.position;
 预期结果：显示失败外键关联的子表、父表及对应列。复合外键按列返回多行。重建临时 Schema 后，系统生成的约束名可能变化，请以最新导入日志为准。
 
 对照父表的导入日志与实际父键。确认父记录已在临时库、失败子表没有重复数据后，只补导失败的子表。需要共通主数据时，先核实依赖和来源。
+
+### 补导三张已确认父表加载完成的临时表
+
+本次日志显示 `TB_SETTLE_DTL` 已导入 12 行，`TB_SETTLE_DTL_HIST` 已导入 331 行。补导前，用 `lc_local_sys`（SYSTEM，11522 / XEPDB1）确认目标表为空。
+
+```sql
+SELECT 'TB_FE_DTL' AS table_name, COUNT(*) AS row_count
+FROM LCSSTAGE180.TB_FE_DTL
+UNION ALL
+SELECT 'TB_SEC_DTL', COUNT(*) FROM LCSSTAGE180.TB_SEC_DTL
+UNION ALL
+SELECT 'TB_SEC_DTL_HIST', COUNT(*) FROM LCSSTAGE180.TB_SEC_DTL_HIST;
+```
+
+预期返回三行，行数均为 0。任何一张表已有数据时，先核对该表的导入情况。
+
+在当前容器 Bash 中执行，按提示输入本地 SYSTEM 密码。
+
+```bash
+impdp 'SYSTEM@"localhost:1521/XEPDB1"' \
+  DIRECTORY=LOCAL_DUMP_DIR \
+  DUMPFILE=expdat_ISTR0180_new.dmp \
+  LOGFILE=stage_istr0180_retry3.log \
+  CONTENT=DATA_ONLY \
+  TABLE_EXISTS_ACTION=APPEND \
+  'TABLES=LCS103DBO.TB_FE_DTL,LCS103DBO.TB_SEC_DTL,LCS103DBO.TB_SEC_DTL_HIST' \
+  REMAP_SCHEMA=LCS103DBO:LCSSTAGE180
+
+grep -nE 'ORA-|imported|successfully completed|completed with' /opt/oracle/oradata/dpump/stage_istr0180_retry3.log
+```
+
+预期日志列出这三张表并显示 `successfully completed`。若仍有 `ORA-02291`，核对具体父键。`TB_ACCESS_LEVEL_NEW` 和 `TB_CA_DTL` 的父表需另行确认。
