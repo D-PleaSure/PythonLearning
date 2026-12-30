@@ -15,6 +15,13 @@
 )
 
 
-grep -anE -- 'myDir=|commonTable=|corpTable=' ../common/shell/t_expdat.sh
+ls -ld ../common/shell/table_list ./duyangyang/table_list
+
+head -n 20 \
+  ../common/shell/table_list/corp_individual_table.lst \
+  ./duyangyang/table_list/corp_individual_table.lst
+
+grep -anE -- 'corp_individual_table|table_list' ../install/*.sh
+
 
 
