@@ -14,7 +14,7 @@
   )
 )
 
-find ./duyangyang ../common -maxdepth 4 -name 'corp_individual_table.lst' -print
-grep -aniE -C 3 -- 'query|where|corp_code|table_list' ../common/shell/expparams.pl
+
+grep -anE -- 'myDir=|commonTable=|corpTable=' ../common/shell/t_expdat.sh
 
 
