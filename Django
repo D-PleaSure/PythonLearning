@@ -29,3 +29,131 @@ impdp 'SYSTEM@//localhost:1521/XEPDB1' \
 
 
 
+## Oracle XE 本地 DMP 重导（替换 180，保留 999）
+
+将新 DMP 保存为 expdat_ISTR0180_new.dmp，与旧文件区分。以下步骤先导入临时 Schema，再核对数据和外键。
+
+### 1. PowerShell 检查输入文件和容器
+
+```powershell
+Set-Location -LiteralPath 'D:\LC\local_database'
+$env:ORACLE_PWD = [System.Net.NetworkCredential]::new(
+    '', (Read-Host '本地 Oracle SYSTEM 密码' -AsSecureString)
+).Password
+docker compose -f compose.xe.sjis.yaml ps db
+Get-Item -LiteralPath '.\corp_individual_table.lst', '.\expdat_ISTR0180_new.dmp' |
+    Select-Object Name, Length
+```
+
+预期结果：db 显示 Up 或 running，两个文件都存在且大小大于 0。如果已有容器已停止，执行 docker compose -f compose.xe.sjis.yaml start db。
+
+### 2. SQL Developer 准备临时 Schema
+
+以 SYSTEM 连接本地 127.0.0.1:11522/XEPDB1，执行：
+
+```sql
+SELECT SYS_CONTEXT('USERENV', 'CON_NAME') AS PDB_NAME FROM dual;
+SELECT username FROM dba_users WHERE username = 'LCSSTAGE180';
+SELECT directory_path FROM dba_directories WHERE directory_name = 'LOCAL_DUMP_DIR';
+```
+
+预期结果：PDB 为 XEPDB1，首次执行时临时用户查询返回 0 行，DIRECTORY 指向 /opt/oracle/oradata/dpump。用户已存在时，先确认临时表为空。
+
+首次创建时替换示例密码，再执行：
+
+```sql
+CREATE USER LCSSTAGE180 IDENTIFIED BY "REPLACE_WITH_LOCAL_PASSWORD"
+    DEFAULT TABLESPACE USERS QUOTA UNLIMITED ON USERS;
+GRANT CREATE SESSION, CREATE TABLE TO LCSSTAGE180;
+```
+
+以 LCSSTAGE180 连接，执行已有建表 DDL 的副本。执行前检查其中写死的 Schema 名。建好后执行：
+
+```sql
+SELECT USER AS CONNECTED_USER FROM dual;
+SELECT COUNT(*) AS TABLE_COUNT FROM user_tables;
+```
+
+预期结果：连接用户为 LCSSTAGE180，清单里的表都已建好且为空。
+
+### 3. 导入新 DMP
+
+回到同一个 PowerShell 窗口：
+
+```powershell
+docker compose -f compose.xe.sjis.yaml cp ./expdat_ISTR0180_new.dmp db:/opt/oracle/oradata/dpump/expdat_ISTR0180_new.dmp
+docker compose -f compose.xe.sjis.yaml exec db bash
+```
+
+在容器 bash 中执行，按提示输入本地 SYSTEM 密码：
+
+```bash
+impdp 'SYSTEM@//localhost:1521/XEPDB1' \
+  DIRECTORY=LOCAL_DUMP_DIR \
+  DUMPFILE=expdat_ISTR0180_new.dmp \
+  LOGFILE=stage_istr0180_new.log \
+  CONTENT=DATA_ONLY \
+  TABLE_EXISTS_ACTION=APPEND \
+  'TABLES=LCS103DBO.%' \
+  REMAP_SCHEMA=LCS103DBO:LCSSTAGE180
+
+grep -Ei 'ORA-|successfully completed|completed with' \
+  /opt/oracle/oradata/dpump/stage_istr0180_new.log
+```
+
+预期结果：作业成功结束，目标为 LCSSTAGE180。逐表对照日志和会社清单，发现错误、跳过或漏表时先检查原因。重试 APPEND 前确认临时表为空。
+
+### 4. 生成逐表行数预览
+
+退出 bash，回到 PowerShell：
+
+```powershell
+$tables = @(Get-Content -LiteralPath '.\corp_individual_table.lst' |
+    ForEach-Object { $_.Trim().ToUpperInvariant() } |
+    Where-Object { $_ } |
+    Sort-Object -Unique)
+
+if ($tables.Count -eq 0 -or @($tables | Where-Object {
+    $_ -cnotmatch '^[A-Z][A-Z0-9_]{0,127}$'
+}).Count -gt 0) {
+    throw '会社表清单为空，或含有非表名内容。'
+}
+
+$preview = foreach ($table in $tables) {
+@"
+SELECT '$table' AS TABLE_NAME,
+       (SELECT COUNT(*) FROM LCSLOCAL.$table WHERE CORP_CODE = 'ISTR0180') AS OLD_180,
+       (SELECT COUNT(*) FROM LCSSTAGE180.$table WHERE CORP_CODE = 'ISTR0180') AS NEW_180,
+       (SELECT COUNT(*) FROM LCSLOCAL.$table WHERE CORP_CODE = 'ISTR0999') AS KEEP_999,
+       (SELECT COUNT(*) FROM LCSSTAGE180.$table
+         WHERE CORP_CODE <> 'ISTR0180' OR CORP_CODE IS NULL) AS STAGE_OTHER
+FROM dual
+"@
+}
+
+(($preview -join "`r`nUNION ALL`r`n") + "`r`nORDER BY TABLE_NAME;") |
+    Set-Content -LiteralPath '.\preview_istr0180.sql' -Encoding Ascii
+```
+
+用本地 SYSTEM 在 SQL Developer 打开 preview_istr0180.sql 并按 F5。预期每张表一行，STAGE_OTHER 全部为 0。OLD_180 大于 0 而 NEW_180 为 0 时，先确认该表在日志里明确成功导入了 0 行。
+
+### 5. 核对正式替换所需的外键
+
+```sql
+SELECT fk.owner AS child_owner,
+       fk.table_name AS child_table,
+       pk.owner AS parent_owner,
+       pk.table_name AS parent_table,
+       fk.constraint_name AS foreign_key,
+       fk.delete_rule,
+       fk.status
+FROM dba_constraints fk
+JOIN dba_constraints pk
+  ON pk.owner = fk.r_owner
+ AND pk.constraint_name = fk.r_constraint_name
+WHERE fk.constraint_type = 'R'
+  AND (fk.owner = 'LCSLOCAL' OR pk.owner = 'LCSLOCAL')
+ORDER BY parent_owner, parent_table, child_owner, child_table;
+```
+
+预期每行是一组父子表关系。保留外键结果、行数预览和导入日志，再据此确定正式替换顺序，检查 CASCADE、SET NULL 和清单外的依赖。正式操作前备份 LCSLOCAL，只替换清单内 CORP_CODE = 'ISTR0180' 的行，提交前核对 180 和 999。
